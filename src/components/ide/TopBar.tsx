@@ -1,0 +1,228 @@
+"use client";
+
+import React from "react";
+import {
+  Play,
+  Pause,
+  Square,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Coffee,
+  CheckCircle2,
+  Cpu,
+} from "lucide-react";
+import { AgentMode, SessionStatus } from "@/types/agent";
+import { formatDuration } from "@/hooks/useCodingSession";
+
+interface TopBarProps {
+  agentMode: AgentMode;
+  status: SessionStatus;
+  remainingTotalSeconds: number;
+  remainingWorkSeconds: number;
+  remainingBreakSeconds: number;
+  progressPercent: number;
+  cycleCount: number;
+  onOpenConfig: () => void;
+  onPause: () => void;
+  onResume: () => void;
+  onStop: () => void;
+}
+
+const STATUS_META: Record<
+  SessionStatus,
+  { label: string; dotClass: string; badgeClass: string }
+> = {
+  idle: {
+    label: "Ready",
+    dotClass: "bg-zinc-400",
+    badgeClass: "bg-zinc-800/80 text-zinc-300 border-zinc-700",
+  },
+  working: {
+    label: "Working",
+    dotClass: "bg-cyan-400 animate-pulse shadow-[0_0_8px_#06b6d4]",
+    badgeClass: "bg-cyan-500/10 text-cyan-300 border-cyan-500/30",
+  },
+  break: {
+    label: "Taking a break",
+    dotClass: "bg-purple-400 animate-pulse shadow-[0_0_8px_#a855f7]",
+    badgeClass: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+  },
+  paused: {
+    label: "Paused",
+    dotClass: "bg-amber-400",
+    badgeClass: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  },
+  completed: {
+    label: "Completed",
+    dotClass: "bg-emerald-400",
+    badgeClass: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
+  },
+};
+
+export function TopBar({
+  agentMode,
+  status,
+  remainingTotalSeconds,
+  remainingWorkSeconds,
+  remainingBreakSeconds,
+  progressPercent,
+  cycleCount,
+  onOpenConfig,
+  onPause,
+  onResume,
+  onStop,
+}: TopBarProps) {
+  const meta = STATUS_META[status];
+
+  return (
+    <header className="border-b border-zinc-800/90 bg-[#0b0c12] px-3 sm:px-5 py-2.5 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Brand + Demo Mode Badge */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-purple-600 to-cyan-500 flex items-center justify-center shadow-[0_0_16px_rgba(139,92,246,0.4)]">
+              <Cpu className="h-4 w-4 text-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold tracking-tight text-white text-sm sm:text-base">
+                  CodeBona <span className="text-cyan-400">AI</span>
+                </span>
+                {agentMode === "live" ? (
+                  <span
+                    title="Connected to real server-side AI coding agent."
+                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  >
+                    LIVE AGENT
+                  </span>
+                ) : (
+                  <span
+                    title="Simulated autonomous coding agent. Set OPENAI_API_KEY on the server to enable Live Agent."
+                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                  >
+                    DEMO MODE
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Status Pill */}
+          <div
+            className={`hidden sm:inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-medium border ${meta.badgeClass}`}
+          >
+            <span className={`h-2 w-2 rounded-full ${meta.dotClass}`} />
+            <span>{meta.label}</span>
+            {status === "working" && (
+              <span className="text-zinc-400">· Cycle {cycleCount}</span>
+            )}
+          </div>
+        </div>
+
+        {/* Timers */}
+        <div className="flex items-center gap-4 text-xs sm:text-sm">
+          <div className="flex flex-col items-end sm:items-center">
+            <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+              Remaining
+            </span>
+            <span className="font-mono font-semibold text-zinc-100">
+              {formatDuration(remainingTotalSeconds)}
+            </span>
+          </div>
+
+          {status === "break" ? (
+            <div className="flex flex-col items-end sm:items-center px-2.5 py-1 rounded-lg bg-purple-500/10 border border-purple-500/30">
+              <span className="text-[10px] uppercase tracking-wider text-purple-300 flex items-center gap-1">
+                <Coffee className="h-3 w-3" /> Break
+              </span>
+              <span className="font-mono font-semibold text-purple-200">
+                {formatDuration(remainingBreakSeconds)}
+              </span>
+            </div>
+          ) : (
+            <div className="hidden md:flex flex-col items-center">
+              <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+                Next Break
+              </span>
+              <span className="font-mono text-zinc-300">
+                {formatDuration(remainingWorkSeconds)}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Controls */}
+        <div className="flex items-center gap-2">
+          {status === "idle" || status === "completed" ? (
+            <button
+              onClick={onOpenConfig}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white shadow-[0_0_16px_rgba(6,182,212,0.25)] transition cursor-pointer"
+            >
+              {status === "completed" ? (
+                <>
+                  <RotateCcw className="h-3.5 w-3.5" /> New Session
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" /> Start Coding
+                </>
+              )}
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={onOpenConfig}
+                title="Session Settings"
+                className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 transition cursor-pointer"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+
+              {status === "paused" ? (
+                <button
+                  onClick={onResume}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-cyan-600 hover:bg-cyan-500 text-white transition cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" /> Resume
+                </button>
+              ) : (
+                <button
+                  onClick={onPause}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition cursor-pointer"
+                >
+                  <Pause className="h-3.5 w-3.5" /> Pause
+                </button>
+              )}
+
+              <button
+                onClick={onStop}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5" /> Stop
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Progress bar */}
+      <div className="flex items-center gap-3">
+        <div className="flex-1 h-1.5 rounded-full bg-zinc-900 overflow-hidden border border-zinc-800/80">
+          <div
+            className="h-full bg-gradient-to-r from-purple-500 via-cyan-400 to-emerald-400 transition-all duration-500"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+        <span className="text-[11px] font-mono text-zinc-400 w-12 text-right">
+          {progressPercent.toFixed(1)}%
+        </span>
+        {status === "completed" && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Done
+          </span>
+        )}
+      </div>
+    </header>
+  );
+}
