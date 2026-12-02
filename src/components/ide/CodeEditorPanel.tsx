@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useRef } from "react";
-import Editor from "@monaco-editor/react";
-import { FileCode2, Sparkles, Gauge, Upload } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import Editor, { OnMount } from "@monaco-editor/react";
+import { FileCode2, Sparkles, Gauge, Upload, Keyboard } from "lucide-react";
 import { TypingSpeed } from "@/types/agent";
 
 interface CodeEditorPanelProps {
@@ -25,11 +25,44 @@ export function CodeEditorPanel({
   onUploadFile,
 }: CodeEditorPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+  const [lastKey, setLastKey] = useState<string | null>(null);
+
   const speeds: { id: TypingSpeed; label: string }[] = [
     { id: "slow", label: "Slow" },
     { id: "normal", label: "Normal" },
     { id: "fast", label: "Fast" },
   ];
+
+  const handleEditorMount: OnMount = (editor) => {
+    editorRef.current = editor;
+  };
+
+  // Move cursor smoothly & show keyboard-style typing feedback as code is typed
+  useEffect(() => {
+    const lines = content.split("\n");
+    const lineNumber = Math.max(1, lines.length);
+    const column = Math.max(1, (lines[lines.length - 1]?.length ?? 0) + 1);
+    setCursorPos({ line: lineNumber, col: column });
+
+    if (isAiEditing && content.length > 0) {
+      const ch = content[content.length - 1];
+      const keyLabel =
+        ch === "\n" ? "Enter" : ch === " " ? "Space" : ch === "\t" ? "Tab" : ch;
+      setLastKey(keyLabel);
+
+      if (editorRef.current) {
+        editorRef.current.setPosition({ lineNumber, column });
+        editorRef.current.revealPositionInCenterIfOutsideViewport({
+          lineNumber,
+          column,
+        });
+      }
+    } else if (!isAiEditing) {
+      setLastKey(null);
+    }
+  }, [content, isAiEditing]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -105,6 +138,7 @@ export function CodeEditorPanel({
           language={language}
           value={content}
           theme="vs-dark"
+          onMount={handleEditorMount}
           options={{
             readOnly: true,
             minimap: { enabled: false },
@@ -114,9 +148,34 @@ export function CodeEditorPanel({
             automaticLayout: true,
             padding: { top: 12, bottom: 12 },
             fontFamily: "var(--font-geist-mono), monospace",
-            renderLineHighlight: "line",
+            renderLineHighlight: "all",
+            cursorBlinking: "blink",
+            cursorStyle: "line",
           }}
         />
+      </div>
+
+      {/* Keyboard & Cursor Activity Bar */}
+      <div className="h-7 px-3 border-t border-zinc-800/80 bg-[#0b0c12] flex items-center justify-between text-[11px] font-mono text-zinc-400">
+        <div className="flex items-center gap-2">
+          <Keyboard className="h-3.5 w-3.5 text-purple-400" />
+          {isAiEditing && lastKey ? (
+            <span className="flex items-center gap-1.5 text-cyan-300">
+              <span>Typing:</span>
+              <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 border border-cyan-500/40 text-[10px] text-white shadow-sm">
+                {lastKey}
+              </kbd>
+            </span>
+          ) : (
+            <span className="text-zinc-500">Editor ready</span>
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          <span>
+            Ln {cursorPos.line}, Col {cursorPos.col}
+          </span>
+          <span className="uppercase text-zinc-500">{typingSpeed}</span>
+        </div>
       </div>
     </section>
   );

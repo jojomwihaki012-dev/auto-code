@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Play,
   Pause,
@@ -11,6 +11,7 @@ import {
   Coffee,
   CheckCircle2,
   Cpu,
+  Download,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -74,6 +75,48 @@ export function TopBar({
   onStop,
 }: TopBarProps) {
   const meta = STATUS_META[status];
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+  } | null>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+        }
+      );
+    };
+
+    const handleInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+    };
+
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", handleInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === "accepted") {
+      setInstallPrompt(null);
+    }
+  };
 
   return (
     <header className="border-b border-zinc-800/90 bg-[#0b0c12] px-3 sm:px-5 py-2.5 flex flex-col gap-2">
@@ -161,6 +204,17 @@ export function TopBar({
 
         {/* Controls */}
         <div className="flex items-center gap-2">
+          {installPrompt && !isInstalled && (
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              title="Install CodeBona AI as a desktop or mobile app"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-cyan-300 border border-cyan-500/30 transition cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Install App</span>
+            </button>
+          )}
           {status === "idle" || status === "completed" ? (
             <button
               onClick={onOpenConfig}

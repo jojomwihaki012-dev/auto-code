@@ -82,26 +82,26 @@ function computeTypingTick(
   speed: TypingSpeed
 ): { chunkSize: number; delayMs: number } {
   const speedMultiplier =
-    speed === "slow" ? 1.6 : speed === "fast" ? 0.45 : 1.0;
+    speed === "slow" ? 1.8 : speed === "fast" ? 0.35 : 1.0;
 
-  // 1 character per tick for ~20 chars/sec at Normal
-  const chunkSize = speed === "fast" ? 2 : 1;
+  // 1 character per tick for ~5 chars/sec at Normal
+  const chunkSize = 1;
   const nextChar = text[index] ?? "";
 
-  // Base delay calibrated for ~20 chars/sec at Normal (~45-55ms per char)
-  let delayMs = (42 + Math.random() * 18) * speedMultiplier;
+  // Base delay calibrated for ~5 chars/sec at Normal (~180-220ms per char)
+  let delayMs = (180 + Math.random() * 40) * speedMultiplier;
 
   if (nextChar === " ") {
-    delayMs += (20 + Math.random() * 25) * speedMultiplier;
+    delayMs += (40 + Math.random() * 50) * speedMultiplier;
   } else if (nextChar === "\n") {
-    delayMs += (70 + Math.random() * 90) * speedMultiplier;
+    delayMs += (140 + Math.random() * 140) * speedMultiplier;
   } else if (nextChar === "{" || nextChar === "}" || nextChar === ";") {
-    delayMs += (75 + Math.random() * 95) * speedMultiplier;
+    delayMs += (120 + Math.random() * 120) * speedMultiplier;
   }
 
   // Occasional brief "thinking" pause at line/statement boundaries
-  if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.04) {
-    delayMs += (220 + Math.random() * 260) * speedMultiplier;
+  if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.05) {
+    delayMs += (300 + Math.random() * 350) * speedMultiplier;
   }
 
   return { chunkSize, delayMs: Math.round(delayMs) };
