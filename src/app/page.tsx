@@ -672,12 +672,33 @@ export default function CodeBonaIDEPage() {
     [files, selectedPath]
   );
 
+  // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to open Start Coding modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        setIsConfigOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <main className="h-screen w-screen bg-[#1e1e1e] overflow-hidden m-0 p-0">
       <CodeEditorPanel
         language={activeFile?.language ?? "typescript"}
         content={status === "idle" ? "" : activeFile?.content ?? ""}
         isAiEditing={aiEditingPath === selectedPath}
+      />
+      <SessionConfigModal
+        isOpen={isConfigOpen}
+        agentMode={agentMode}
+        agentReason={agentReason}
+        initialConfig={config}
+        isRunning={status === "working" || status === "break" || status === "paused"}
+        onClose={() => setIsConfigOpen(false)}
+        onStart={handleStartSession}
       />
     </main>
   );
