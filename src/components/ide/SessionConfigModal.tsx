@@ -92,8 +92,18 @@ export function SessionConfigModal({
               <Sparkles className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
               <p>
                 <strong>LIVE AI AGENT CONNECTED:</strong> CodeBona AI will use
-                the server-side AI model to create/edit real project files, run
-                permitted commands, and save progress to the workspace.
+                the server-side Gemini model to create/edit real project files,
+                run permitted commands, and save progress to the workspace.
+              </p>
+            </div>
+          ) : agentMode === "library" ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-purple-500/30 bg-purple-500/10 p-3 text-xs text-purple-200">
+              <Sparkles className="h-4 w-4 text-purple-400 shrink-0 mt-0.5" />
+              <p>
+                <strong>LIBRARY AGENT CONNECTED:</strong> CodeBona AI will
+                search <code>codebona-library-agent.json</code> (23 recipes, 11
+                templates) by task keywords, fill placeholders, and save real
+                project files to the workspace. No API key required.
               </p>
             </div>
           ) : (
@@ -102,7 +112,7 @@ export function SessionConfigModal({
               <p>
                 <strong>DEMO MODE:</strong>{" "}
                 {agentReason ||
-                  "No server-side AI API key is configured. Set OPENAI_API_KEY in your server environment to enable the real AI coding agent."}
+                  "No server-side Gemini API key is configured. Set GEMINI_API_KEY in your server environment to enable the real AI coding agent."}
               </p>
             </div>
           )}

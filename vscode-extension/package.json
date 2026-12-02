@@ -1,0 +1,33 @@
+{
+  "name": "codebona-vscode-bridge",
+  "displayName": "CodeBona AI VS Code Bridge",
+  "description": "Streams live character-by-character typing from CodeBona AI directly into VS Code.",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "codebona.startBridge",
+        "title": "CodeBona: Start WebSocket Bridge (Port 4545)"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@types/ws": "^8.5.12",
+    "typescript": "^5.4.0"
+  }
+}

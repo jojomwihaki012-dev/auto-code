@@ -14,6 +14,14 @@ import {
   findFileByPath,
   upsertFileInTree,
 } from "@/lib/demoAgent";
+import { findLibrarySteps } from "@/lib/libraryAgent";
+import {
+  LocalDirHandle,
+  isLocalFolderSyncSupported,
+  pickLocalFolder,
+  writeFileToLocalFolder,
+} from "@/lib/localFolderSync";
+import { VSCodeBridgeClient } from "@/lib/vscodeBridge";
 import {
   ActivityEvent,
   AgentMode,
@@ -48,6 +56,25 @@ const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+function detectLanguage(fileName: string): string {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "typescript",
+    js: "javascript",
+    jsx: "javascript",
+    py: "python",
+    html: "html",
+    css: "css",
+    json: "json",
+    md: "markdown",
+    yml: "yaml",
+    yaml: "yaml",
+    sh: "shell",
+  };
+  return map[ext] || "plaintext";
+}
+
 function nowTime(): string {
   return new Date().toLocaleTimeString([], {
     hour: "2-digit",
@@ -62,26 +89,26 @@ function computeTypingTick(
   speed: TypingSpeed
 ): { chunkSize: number; delayMs: number } {
   const speedMultiplier =
-    speed === "slow" ? 1.85 : speed === "fast" ? 0.45 : 1.0;
+    speed === "slow" ? 1.8 : speed === "fast" ? 0.35 : 1.0;
 
-  // 1-3 characters per tick
-  const chunkSize = speed === "fast" ? 2 + Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * 2);
+  // 1 character per tick for ~5 chars/sec at Normal
+  const chunkSize = 1;
   const nextChar = text[index] ?? "";
 
-  // Base delay calibrated for ~40-70 chars/sec at Normal (avg ~1.5 chars per ~25ms = ~60 chars/sec)
-  let delayMs = (18 + Math.random() * 14) * speedMultiplier;
+  // Base delay calibrated for ~5 chars/sec at Normal (~180-220ms per char)
+  let delayMs = (180 + Math.random() * 40) * speedMultiplier;
 
   if (nextChar === " ") {
-    delayMs += (15 + Math.random() * 25) * speedMultiplier;
+    delayMs += (40 + Math.random() * 50) * speedMultiplier;
   } else if (nextChar === "\n") {
-    delayMs += (55 + Math.random() * 80) * speedMultiplier;
+    delayMs += (140 + Math.random() * 140) * speedMultiplier;
   } else if (nextChar === "{" || nextChar === "}" || nextChar === ";") {
-    delayMs += (65 + Math.random() * 90) * speedMultiplier;
+    delayMs += (120 + Math.random() * 120) * speedMultiplier;
   }
 
   // Occasional brief "thinking" pause at line/statement boundaries
-  if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.04) {
-    delayMs += (220 + Math.random() * 280) * speedMultiplier;
+  if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.05) {
+    delayMs += (300 + Math.random() * 350) * speedMultiplier;
   }
 
   return { chunkSize, delayMs: Math.round(delayMs) };
@@ -105,6 +132,15 @@ export default function CodeBonaIDEPage() {
   const [agentMode, setAgentMode] = useState<AgentMode>("demo");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
+  const [localFolderName, setLocalFolderName] = useState<string | null>(null);
+  const localDirHandleRef = useRef<LocalDirHandle | null>(null);
+  const [bridgeConnected, setBridgeConnected] = useState(false);
+  const bridgeRef = useRef<VSCodeBridgeClient | null>(null);
+  const [uploadJob, setUploadJob] = useState<{
+    filePath: string;
+    language: string;
+    content: string;
+  } | null>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [files, setFiles] = useState<FileNode[]>(INITIAL_FILES);
   const [selectedPath, setSelectedPath] = useState<string>(
@@ -149,6 +185,9 @@ export default function CodeBonaIDEPage() {
         if (data.liveAvailable) {
           setAgentMode("live");
           setAgentReason(undefined);
+        } else if (data.libraryAvailable) {
+          setAgentMode("library");
+          setAgentReason(data.reason);
         } else {
           setAgentMode("demo");
           setAgentReason(data.reason);
@@ -227,7 +266,27 @@ export default function CodeBonaIDEPage() {
   };
 
   const handleStartSession = (nextConfig: SessionConfig) => {
-    const newPlan = buildDemoPlan(nextConfig.task);
+    const libraryMatches = findLibrarySteps(nextConfig.task);
+    const newPlan =
+      libraryMatches.length > 0
+        ? {
+            tasks: libraryMatches.map((m) => ({
+              id: m.id,
+              title: `${m.title} (${m.filePath})`,
+              status: "pending" as const,
+              filePath: m.filePath,
+            })),
+            steps: libraryMatches.map((m) => ({
+              id: m.id,
+              taskTitle: `${m.title} (${m.filePath})`,
+              action: "create" as const,
+              filePath: m.filePath,
+              language: m.language,
+              code: m.content,
+            })),
+          }
+        : { tasks: [], steps: [] };
+
     planRef.current = newPlan;
     stepIndexRef.current = 0;
     charIndexRef.current = 0;
@@ -240,9 +299,67 @@ export default function CodeBonaIDEPage() {
     setPreviewHtml(DEFAULT_PREVIEW_HTML);
     setActivities([]);
     appendTerminal(`$ codebona start --task "${nextConfig.task}"`, "command");
-    appendActivity("Started autonomous coding session (DEMO MODE)", "system");
+
+    if (agentMode === "demo" && libraryMatches.length === 0) {
+      const msg =
+        "No suitable recipe found in codebona-library-agent.json for this task. Try keywords like landing, contact, faq, dark mode, tabs, modal, python, java, sql, test, or readme.";
+      appendTerminal(msg, "info");
+      appendActivity(msg, "system");
+    } else {
+      appendActivity(
+        agentMode === "live"
+          ? "Started live AI coding session"
+          : `Started Library Mode (${libraryMatches.length} matching recipes)`,
+        "system"
+      );
+    }
 
     startSession(nextConfig);
+  };
+
+  const handleConnectLocalFolder = async () => {
+    if (!isLocalFolderSyncSupported()) {
+      appendTerminal(
+        "Local Folder Sync requires Chrome, Edge, or another browser supporting the File System Access API.",
+        "stderr"
+      );
+      return;
+    }
+    try {
+      const handle = await pickLocalFolder();
+      if (handle) {
+        localDirHandleRef.current = handle;
+        setLocalFolderName(handle.name);
+        appendTerminal(
+          `✓ Connected local folder "${handle.name}" for live VS Code sync.`,
+          "success"
+        );
+        appendActivity(`Connected local folder: ${handle.name}`, "system");
+      }
+    } catch {
+      // User cancelled picker
+    }
+  };
+
+  const handleToggleBridge = () => {
+    if (!bridgeRef.current) {
+      bridgeRef.current = new VSCodeBridgeClient((connected) => {
+        setBridgeConnected(connected);
+        if (connected) {
+          appendTerminal(
+            "✓ Connected to VS Code WebSocket Bridge (ws://127.0.0.1:4545).",
+            "success"
+          );
+          appendActivity("Connected to VS Code WebSocket Bridge", "system");
+        }
+      });
+    }
+    if (bridgeConnected) {
+      bridgeRef.current.disconnect();
+      appendTerminal("Disconnected from VS Code Bridge.", "info");
+    } else {
+      bridgeRef.current.connect();
+    }
   };
 
   const handleStopSession = () => {
@@ -251,6 +368,55 @@ export default function CodeBonaIDEPage() {
     appendActivity("Session stopped", "system");
     stopSession();
   };
+
+  const handleUploadFile = (fileName: string, content: string) => {
+    const filePath = `uploads/${fileName}`;
+    const language = detectLanguage(fileName);
+    setSelectedPath(filePath);
+    setFiles((prev) => upsertFileInTree(prev, filePath, "", language));
+    setUploadJob({ filePath, language, content });
+    appendTerminal(`$ codebona retype "${filePath}" (${content.length} chars)`, "command");
+    appendActivity(`Uploaded & retyping ${filePath}`, "create", "A-to-Z retype");
+  };
+
+  // Retype uploaded file from A to Z at realistic human typing speed
+  useEffect(() => {
+    if (!uploadJob) return;
+    let index = 0;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const tickUpload = () => {
+      if (cancelled) return;
+      const { chunkSize, delayMs } = computeTypingTick(
+        uploadJob.content,
+        index,
+        typingSpeedRef.current
+      );
+      const nextIndex = Math.min(uploadJob.content.length, index + chunkSize);
+      const partial = uploadJob.content.slice(0, nextIndex);
+
+      setAiEditingPath(uploadJob.filePath);
+      setFiles((prev) =>
+        upsertFileInTree(prev, uploadJob.filePath, partial, uploadJob.language)
+      );
+      index = nextIndex;
+
+      if (nextIndex >= uploadJob.content.length) {
+        setAiEditingPath(null);
+        setUploadJob(null);
+        appendTerminal(`✓ Finished retyping ${uploadJob.filePath}`, "success");
+        return;
+      }
+      timeoutId = setTimeout(tickUpload, delayMs);
+    };
+
+    timeoutId = setTimeout(tickUpload, 120);
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [uploadJob]);
 
   // Autonomous coding loop (runs only while status === "working")
   useEffect(() => {
@@ -402,7 +568,15 @@ export default function CodeBonaIDEPage() {
           fullCode.length,
           charIndexRef.current + chunkSize
         );
+        const newChunk = fullCode.slice(charIndexRef.current, nextCharIndex);
         const partialCode = fullCode.slice(0, nextCharIndex);
+
+        if (charIndexRef.current === 0) {
+          bridgeRef.current?.sendOpen(currentStep.filePath);
+        }
+        if (newChunk) {
+          bridgeRef.current?.sendType(newChunk);
+        }
 
         setAiEditingPath(currentStep.filePath);
         setSelectedPath(currentStep.filePath);
@@ -421,6 +595,24 @@ export default function CodeBonaIDEPage() {
           if (currentStep.previewHtml) {
             setPreviewHtml(currentStep.previewHtml);
           }
+          // Persist actual file to .codebona-workspace/default on disk
+          fetch("/api/agent/library", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filePath: currentStep.filePath,
+              content: fullCode,
+            }),
+          }).catch(() => {});
+
+          if (localDirHandleRef.current) {
+            writeFileToLocalFolder(
+              localDirHandleRef.current,
+              currentStep.filePath,
+              fullCode
+            ).catch(() => {});
+          }
+
           appendActivity(
             `${currentStep.action === "create" ? "Created" : "Updated"} ${currentStep.filePath}`,
             currentStep.action === "create" ? "create" : "edit",
@@ -483,6 +675,10 @@ export default function CodeBonaIDEPage() {
         remainingBreakSeconds={remainingBreakSeconds}
         progressPercent={progressPercent}
         cycleCount={cycleCount}
+        localFolderName={localFolderName}
+        onConnectLocalFolder={handleConnectLocalFolder}
+        bridgeConnected={bridgeConnected}
+        onToggleBridge={handleToggleBridge}
         onOpenConfig={() => setIsConfigOpen(true)}
         onPause={pauseSession}
         onResume={resumeSession}
@@ -560,6 +756,7 @@ export default function CodeBonaIDEPage() {
               isAiEditing={aiEditingPath === selectedPath}
               typingSpeed={typingSpeed}
               onChangeTypingSpeed={setTypingSpeed}
+              onUploadFile={handleUploadFile}
             />
           </div>
           <div

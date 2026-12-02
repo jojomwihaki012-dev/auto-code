@@ -5,6 +5,7 @@ export const metadata: Metadata = {
   title: "CodeBona AI — Autonomous Coding IDE",
   description:
     "Autonomous AI coding workspace with timed work/rest intervals, live code editor, terminal, and real-time project preview.",
+  manifest: "/manifest.json",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

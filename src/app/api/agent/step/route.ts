@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
 import fs from "fs/promises";
 import path from "path";
 
@@ -13,12 +14,12 @@ interface StepRequestBody {
 }
 
 export async function POST(req: NextRequest) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return NextResponse.json(
       {
         error:
-          "Live AI agent requires OPENAI_API_KEY configured on the server.",
+          "Live AI agent requires GEMINI_API_KEY configured on the server.",
       },
       { status: 503 }
     );
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = (await req.json()) as StepRequestBody;
-    const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
     const systemPrompt = `You are CodeBona AI, an autonomous software engineering agent.
 You work on a project step-by-step. Given the project description, existing files, completed tasks, and remaining tasks, decide the SINGLE next concrete coding step.
@@ -50,36 +51,21 @@ Remaining Tasks: ${body.remainingTasks.join(", ") || "none"}
 
 Produce the next autonomous coding step.`;
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model,
+      contents: userPrompt,
+      config: {
+        systemInstruction: systemPrompt,
+        responseMimeType: "application/json",
         temperature: 0.3,
-      }),
+      },
     });
 
-    if (!response.ok) {
-      const errText = await response.text();
-      return NextResponse.json(
-        { error: `AI provider error (${response.status}): ${errText}` },
-        { status: 502 }
-      );
-    }
-
-    const data = await response.json();
-    const rawContent = data.choices?.[0]?.message?.content;
+    const rawContent = response.text;
     if (!rawContent) {
       return NextResponse.json(
-        { error: "AI provider returned an empty response." },
+        { error: "Gemini API returned an empty response." },
         { status: 502 }
       );
     }
@@ -104,7 +90,7 @@ Produce the next autonomous coding step.`;
     return NextResponse.json({ step });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Agent step failed" },
+      { error: err instanceof Error ? err.message : "Gemini agent step failed" },
       { status: 500 }
     );
   }

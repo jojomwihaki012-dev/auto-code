@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Play,
   Pause,
@@ -11,6 +11,9 @@ import {
   Coffee,
   CheckCircle2,
   Cpu,
+  Download,
+  FolderSync,
+  Plug,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -23,6 +26,10 @@ interface TopBarProps {
   remainingBreakSeconds: number;
   progressPercent: number;
   cycleCount: number;
+  localFolderName: string | null;
+  onConnectLocalFolder: () => void;
+  bridgeConnected: boolean;
+  onToggleBridge: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -68,12 +75,58 @@ export function TopBar({
   remainingBreakSeconds,
   progressPercent,
   cycleCount,
+  localFolderName,
+  onConnectLocalFolder,
+  bridgeConnected,
+  onToggleBridge,
   onOpenConfig,
   onPause,
   onResume,
   onStop,
 }: TopBarProps) {
   const meta = STATUS_META[status];
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+  } | null>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+        }
+      );
+    };
+
+    const handleInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+    };
+
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", handleInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === "accepted") {
+      setInstallPrompt(null);
+    }
+  };
 
   return (
     <header className="border-b border-zinc-800/90 bg-[#0b0c12] px-3 sm:px-5 py-2.5 flex flex-col gap-2">
@@ -91,14 +144,21 @@ export function TopBar({
                 </span>
                 {agentMode === "live" ? (
                   <span
-                    title="Connected to real server-side AI coding agent."
+                    title="Connected to real server-side Gemini AI coding agent."
                     className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
                   >
                     LIVE AGENT
                   </span>
+                ) : agentMode === "library" ? (
+                  <span
+                    title="Connected to local codebona-library-agent.json (23 recipes, 11 templates). No API key required."
+                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30"
+                  >
+                    LIBRARY AGENT
+                  </span>
                 ) : (
                   <span
-                    title="Simulated autonomous coding agent. Set OPENAI_API_KEY on the server to enable Live Agent."
+                    title="Simulated autonomous coding agent. Set GEMINI_API_KEY on the server to enable Live Agent."
                     className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"
                   >
                     DEMO MODE
@@ -154,6 +214,57 @@ export function TopBar({
 
         {/* Controls */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onConnectLocalFolder}
+            title={
+              localFolderName
+                ? `Syncing files to local folder: ${localFolderName} (open this folder in VS Code)`
+                : "Sync files to a local folder on your PC so VS Code updates live"
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+              localFolderName
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800 hover:border-purple-500/40"
+            }`}
+          >
+            <FolderSync className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">
+              {localFolderName ? `Synced: ${localFolderName}` : "Sync VS Code"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleBridge}
+            title={
+              bridgeConnected
+                ? "Connected to VS Code WebSocket Bridge (ws://127.0.0.1:4545)"
+                : "Connect to VS Code WebSocket Bridge (ws://127.0.0.1:4545)"
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+              bridgeConnected
+                ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800 hover:border-cyan-500/40"
+            }`}
+          >
+            <Plug className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">
+              {bridgeConnected ? "Bridge On" : "VS Code Bridge"}
+            </span>
+          </button>
+
+          {installPrompt && !isInstalled && (
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              title="Install CodeBona AI as a desktop or mobile app"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-cyan-300 border border-cyan-500/30 transition cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Install App</span>
+            </button>
+          )}
           {status === "idle" || status === "completed" ? (
             <button
               onClick={onOpenConfig}
