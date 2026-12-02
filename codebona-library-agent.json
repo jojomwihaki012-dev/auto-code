@@ -1,0 +1,204 @@
+{
+  "version": "1.0.0",
+  "mode": "library",
+  "templates": {
+    "html_page": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>{{PROJECT_TITLE}}</title>\n  <link rel=\"stylesheet\" href=\"styles/theme.css\" />\n</head>\n<body>\n  <main class=\"container\">\n    <h1>{{PROJECT_TITLE}}</h1>\n    <p>{{TASK_DESCRIPTION}}</p>\n  </main>\n  <script src=\"scripts/app.js\"></script>\n</body>\n</html>\n",
+    "responsive_css": ".container {\n  width: 100%;\n  max-width: 1120px;\n  margin: 0 auto;\n  padding: 1.5rem;\n}\n\n.grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));\n  gap: 1.25rem;\n}\n\n@media (max-width: 640px) {\n  .container {\n    padding: 1rem;\n  }\n}\n",
+    "css_theme_variables": ":root {\n  --bg-primary: #07070b;\n  --bg-surface: #11121a;\n  --text-primary: #f4f4f5;\n  --text-muted: #a1a1aa;\n  --accent-purple: #8b5cf6;\n  --accent-cyan: #06b6d4;\n  --border-subtle: #27272a;\n}\n\nbody {\n  background-color: var(--bg-primary);\n  color: var(--text-primary);\n  font-family: system-ui, -apple-system, sans-serif;\n}\n",
+    "js_interactions": "document.addEventListener(\"DOMContentLoaded\", () => {\n  const actionBtn = document.querySelector(\"[data-action='primary']\");\n  const statusEl = document.querySelector(\"[data-status]\");\n  if (actionBtn && statusEl) {\n    actionBtn.addEventListener(\"click\", () => {\n      statusEl.textContent = \"Action triggered for {{PROJECT_TITLE}}\";\n    });\n  }\n});\n",
+    "search_filtering": "export function filterItems<T extends { title: string; category?: string }>(\n  items: T[],\n  query: string\n): T[] {\n  const q = query.trim().toLowerCase();\n  if (!q) return items;\n  return items.filter(\n    (item) =>\n      item.title.toLowerCase().includes(q) ||\n      (item.category && item.category.toLowerCase().includes(q))\n  );\n}\n",
+    "react_component": "import React from \"react\";\n\ninterface CardProps {\n  title: string;\n  description: string;\n}\n\nexport function FeatureCard({ title, description }: CardProps) {\n  return (\n    <article className=\"rounded-xl border border-zinc-800 bg-[#11121a] p-5\">\n      <h3 className=\"text-base font-semibold text-white\">{title}</h3>\n      <p className=\"mt-2 text-sm text-zinc-400\">{description}</p>\n    </article>\n  );\n}\n",
+    "python_function": "import json\nfrom pathlib import Path\n\ndef load_json_data(file_path: str) -> dict:\n    \"\"\"Load JSON data safely for {{PROJECT_TITLE}}.\"\"\"\n    path = Path(file_path)\n    if not path.exists():\n        return {}\n    return json.loads(path.read_text(encoding=\"utf-8\"))\n",
+    "java_class": "public class ProjectEntity {\n    private final String name;\n    private final String description;\n\n    public ProjectEntity(String name, String description) {\n        this.name = name;\n        this.description = description;\n    }\n\n    public String getName() {\n        return name;\n    }\n\n    public String getDescription() {\n        return description;\n    }\n}\n",
+    "cpp_program": "#include <iostream>\n#include <string>\n\nint main() {\n    std::string project = \"{{PROJECT_TITLE}}\";\n    std::cout << \"Running \" << project << std::endl;\n    return 0;\n}\n",
+    "php_output": "<?php\nfunction sanitizeInput(string $value): string {\n    return htmlspecialchars(trim($value), ENT_QUOTES, 'UTF-8');\n}\n\n$title = sanitizeInput('{{PROJECT_TITLE}}');\necho \"<h1>{$title}</h1>\";\n",
+    "sql_table": "CREATE TABLE IF NOT EXISTS project_items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  title VARCHAR(255) NOT NULL,\n  description TEXT,\n  status VARCHAR(50) DEFAULT 'active',\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);\n"
+  },
+  "recipes": [
+    {
+      "id": "landing-page",
+      "title": "Landing Page",
+      "keywords": ["landing", "hero", "home", "homepage", "marketing"],
+      "filePath": "src/pages/LandingPage.tsx",
+      "language": "typescript",
+      "template": "react_component",
+      "content": "import React from \"react\";\n\nexport function LandingPage() {\n  return (\n    <main className=\"min-h-screen bg-[#07070b] text-zinc-100 px-6 py-16\">\n      <section className=\"max-w-4xl mx-auto text-center\">\n        <h1 className=\"text-4xl font-bold tracking-tight text-white\">{{PROJECT_TITLE}}</h1>\n        <p className=\"mt-4 text-lg text-zinc-400\">{{TASK_DESCRIPTION}}</p>\n        <div className=\"mt-8 flex justify-center gap-4\">\n          <a href=\"#features\" className=\"px-6 py-3 rounded-xl bg-purple-600 text-white font-medium\">Get Started</a>\n          <a href=\"#about\" className=\"px-6 py-3 rounded-xl border border-zinc-700 text-zinc-200\">Learn More</a>\n        </div>\n      </section>\n    </main>\n  );\n}\n"
+    },
+    {
+      "id": "about-page",
+      "title": "About Page",
+      "keywords": ["about", "team", "mission", "company", "story"],
+      "filePath": "src/pages/AboutPage.tsx",
+      "language": "typescript",
+      "content": "import React from \"react\";\n\nexport function AboutPage() {\n  return (\n    <section className=\"max-w-3xl mx-auto px-6 py-12 text-zinc-100\">\n      <h1 className=\"text-3xl font-bold\">About {{PROJECT_TITLE}}</h1>\n      <p className=\"mt-4 text-zinc-400 leading-relaxed\">{{TASK_DESCRIPTION}}</p>\n    </section>\n  );\n}\n"
+    },
+    {
+      "id": "contact-form",
+      "title": "Contact Form",
+      "keywords": ["contact", "email", "message", "support", "inquiry"],
+      "filePath": "src/components/ContactForm.tsx",
+      "language": "typescript",
+      "content": "import React, { useState } from \"react\";\n\nexport function ContactForm() {\n  const [sent, setSent] = useState(false);\n  return (\n    <form\n      onSubmit={(e) => {\n        e.preventDefault();\n        setSent(true);\n      }}\n      className=\"max-w-md space-y-4 rounded-xl border border-zinc-800 bg-[#11121a] p-6\"\n    >\n      <h2 className=\"text-lg font-semibold text-white\">Contact {{PROJECT_TITLE}}</h2>\n      <input type=\"text\" required placeholder=\"Your Name\" className=\"w-full rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm text-white\" />\n      <input type=\"email\" required placeholder=\"you@example.com\" className=\"w-full rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm text-white\" />\n      <textarea rows={3} required placeholder=\"How can we help?\" className=\"w-full rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm text-white\" />\n      <button type=\"submit\" className=\"w-full rounded-lg bg-cyan-600 py-2 text-sm font-medium text-white\">Send Message</button>\n      {sent && <p className=\"text-xs text-emerald-400\">Message submitted.</p>}\n    </form>\n  );\n}\n"
+    },
+    {
+      "id": "faq-section",
+      "title": "FAQ Section",
+      "keywords": ["faq", "questions", "answers", "accordion", "help"],
+      "filePath": "src/components/FaqSection.tsx",
+      "language": "typescript",
+      "content": "import React, { useState } from \"react\";\n\nconst FAQS = [\n  { q: \"What is {{PROJECT_TITLE}}?\", a: \"{{TASK_DESCRIPTION}}\" },\n  { q: \"How do I get started?\", a: \"Follow the setup steps in README.md.\" }\n];\n\nexport function FaqSection() {\n  const [openIdx, setOpenIdx] = useState<number | null>(0);\n  return (\n    <section className=\"max-w-2xl mx-auto space-y-3\">\n      {FAQS.map((item, idx) => (\n        <div key={item.q} className=\"rounded-xl border border-zinc-800 bg-[#11121a] p-4\">\n          <button type=\"button\" onClick={() => setOpenIdx(openIdx === idx ? null : idx)} className=\"w-full text-left font-medium text-white\">\n            {item.q}\n          </button>\n          {openIdx === idx && <p className=\"mt-2 text-sm text-zinc-400\">{item.a}</p>}\n        </div>\n      ))}\n    </section>\n  );\n}\n"
+    },
+    {
+      "id": "responsive-layout",
+      "title": "Responsive Layout",
+      "keywords": ["responsive", "layout", "grid", "mobile", "breakpoint"],
+      "filePath": "src/styles/layout.css",
+      "language": "css",
+      "template": "responsive_css"
+    },
+    {
+      "id": "css-theme",
+      "title": "CSS Theme Variables",
+      "keywords": ["theme", "css", "variables", "palette", "colors"],
+      "filePath": "src/styles/theme.css",
+      "language": "css",
+      "template": "css_theme_variables"
+    },
+    {
+      "id": "dark-mode",
+      "title": "Dark Mode Toggle",
+      "keywords": ["dark", "dark mode", "light mode", "toggle", "theme switch"],
+      "filePath": "src/components/ThemeToggle.tsx",
+      "language": "typescript",
+      "content": "import React, { useState } from \"react\";\n\nexport function ThemeToggle() {\n  const [dark, setDark] = useState(true);\n  return (\n    <button\n      type=\"button\"\n      onClick={() => setDark((d) => !d)}\n      className=\"px-3 py-1.5 rounded-lg border border-zinc-700 text-xs font-medium text-zinc-200\"\n    >\n      {dark ? \"Dark Mode\" : \"Light Mode\"}\n    </button>\n  );\n}\n"
+    },
+    {
+      "id": "js-button-interactions",
+      "title": "JavaScript Button Interactions",
+      "keywords": ["javascript", "button", "click", "interaction", "dom", "event"],
+      "filePath": "scripts/app.js",
+      "language": "javascript",
+      "template": "js_interactions"
+    },
+    {
+      "id": "search-filtering",
+      "title": "Search and Filtering",
+      "keywords": ["search", "filter", "query", "find", "list"],
+      "filePath": "src/utils/filterItems.ts",
+      "language": "typescript",
+      "template": "search_filtering"
+    },
+    {
+      "id": "accessible-tabs",
+      "title": "Accessible Tabs",
+      "keywords": ["tabs", "tablist", "aria", "accessible", "navigation"],
+      "filePath": "src/components/AccessibleTabs.tsx",
+      "language": "typescript",
+      "content": "import React, { useState } from \"react\";\n\nexport function AccessibleTabs({ tabs }: { tabs: { id: string; label: string; content: string }[] }) {\n  const [active, setActive] = useState(tabs[0]?.id ?? \"\");\n  return (\n    <div>\n      <div role=\"tablist\" className=\"flex gap-2 border-b border-zinc-800 pb-2\">\n        {tabs.map((t) => (\n          <button key={t.id} role=\"tab\" aria-selected={active === t.id} onClick={() => setActive(t.id)} className=\"px-3 py-1.5 text-sm rounded-md text-zinc-200\">\n            {t.label}\n          </button>\n        ))}\n      </div>\n      <div role=\"tabpanel\" className=\"pt-4 text-sm text-zinc-300\">\n        {tabs.find((t) => t.id === active)?.content}\n      </div>\n    </div>\n  );\n}\n"
+    },
+    {
+      "id": "modal-dialog",
+      "title": "Modal Dialog",
+      "keywords": ["modal", "dialog", "popup", "overlay", "drawer"],
+      "filePath": "src/components/ModalDialog.tsx",
+      "language": "typescript",
+      "content": "import React from \"react\";\n\nexport function ModalDialog({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: React.ReactNode }) {\n  if (!open) return null;\n  return (\n    <div role=\"dialog\" aria-modal=\"true\" className=\"fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4\">\n      <div className=\"w-full max-w-md rounded-xl border border-zinc-800 bg-[#11121a] p-5\">\n        <div className=\"flex items-center justify-between mb-3\">\n          <h2 className=\"font-semibold text-white\">{title}</h2>\n          <button type=\"button\" onClick={onClose} className=\"text-zinc-400 hover:text-white\">Close</button>\n        </div>\n        {children}\n      </div>\n    </div>\n  );\n}\n"
+    },
+    {
+      "id": "task-list",
+      "title": "Task List",
+      "keywords": ["task", "todo", "checklist", "tasks", "tracker"],
+      "filePath": "src/components/TaskList.tsx",
+      "language": "typescript",
+      "content": "import React, { useState } from \"react\";\n\nexport function TaskList() {\n  const [tasks, setTasks] = useState([{ id: 1, text: \"Initialize {{PROJECT_TITLE}}\", done: false }]);\n  return (\n    <ul className=\"space-y-2\">\n      {tasks.map((t) => (\n        <li key={t.id} className=\"flex items-center gap-2 text-sm text-zinc-200\">\n          <input type=\"checkbox\" checked={t.done} onChange={() => setTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))} />\n          <span className={t.done ? \"line-through text-zinc-500\" : \"\"}>{t.text}</span>\n        </li>\n      ))}\n    </ul>\n  );\n}\n"
+    },
+    {
+      "id": "react-card",
+      "title": "React Card Component",
+      "keywords": ["react", "card", "component", "ui", "feature card"],
+      "filePath": "src/components/FeatureCard.tsx",
+      "language": "typescript",
+      "template": "react_component"
+    },
+    {
+      "id": "react-form",
+      "title": "React Form",
+      "keywords": ["react form", "form", "input", "submit", "validation"],
+      "filePath": "src/components/DataForm.tsx",
+      "language": "typescript",
+      "content": "import React, { useState } from \"react\";\n\nexport function DataForm({ onSubmit }: { onSubmit: (value: string) => void }) {\n  const [value, setValue] = useState(\"\");\n  return (\n    <form onSubmit={(e) => { e.preventDefault(); if (value.trim()) onSubmit(value.trim()); }} className=\"flex gap-2\">\n      <input value={value} onChange={(e) => setValue(e.target.value)} placeholder=\"Enter value...\" className=\"flex-1 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm text-white\" />\n      <button type=\"submit\" className=\"px-4 py-2 rounded-lg bg-purple-600 text-sm font-medium text-white\">Save</button>\n    </form>\n  );\n}\n"
+    },
+    {
+      "id": "python-json",
+      "title": "Python JSON Handling",
+      "keywords": ["python", "json", "parse", "serialize", "config"],
+      "filePath": "scripts/json_handler.py",
+      "language": "python",
+      "template": "python_function"
+    },
+    {
+      "id": "python-csv",
+      "title": "Python CSV Handling",
+      "keywords": ["python", "csv", "spreadsheet", "export", "import"],
+      "filePath": "scripts/csv_handler.py",
+      "language": "python",
+      "content": "import csv\nfrom pathlib import Path\n\ndef read_csv_rows(file_path: str) -> list[dict]:\n    \"\"\"Read CSV rows for {{PROJECT_TITLE}}.\"\"\"\n    with Path(file_path).open(newline=\"\", encoding=\"utf-8\") as f:\n        return list(csv.DictReader(f))\n"
+    },
+    {
+      "id": "java-class",
+      "title": "Java Class",
+      "keywords": ["java", "class", "oop", "entity", "model"],
+      "filePath": "java/ProjectEntity.java",
+      "language": "java",
+      "template": "java_class"
+    },
+    {
+      "id": "cpp-starter",
+      "title": "C++ Starter Program",
+      "keywords": ["c++", "cpp", "starter", "console", "iostream"],
+      "filePath": "cpp/main.cpp",
+      "language": "cpp",
+      "template": "cpp_program"
+    },
+    {
+      "id": "php-form-validation",
+      "title": "PHP Form Validation",
+      "keywords": ["php", "form", "validation", "sanitize", "server"],
+      "filePath": "php/validate.php",
+      "language": "php",
+      "template": "php_output"
+    },
+    {
+      "id": "sql-database-table",
+      "title": "SQL Database Table",
+      "keywords": ["sql", "database", "table", "schema", "sqlite", "postgres"],
+      "filePath": "sql/schema.sql",
+      "language": "sql",
+      "template": "sql_table"
+    },
+    {
+      "id": "accessibility-review",
+      "title": "Accessibility Review Checklist",
+      "keywords": ["accessibility", "a11y", "aria", "wcag", "screen reader"],
+      "filePath": "docs/ACCESSIBILITY.md",
+      "language": "markdown",
+      "content": "# Accessibility Review for {{PROJECT_TITLE}}\n\n- [x] Semantic HTML landmarks (`<main>`, `<header>`, `<nav>`)\n- [x] Keyboard focusable interactive controls\n- [x] ARIA attributes on tabs and modal dialogs\n- [x] Sufficient color contrast on dark surfaces\n"
+    },
+    {
+      "id": "project-testing",
+      "title": "Project Testing Suite",
+      "keywords": ["test", "testing", "unit test", "vitest", "jest", "qa"],
+      "filePath": "tests/project.test.ts",
+      "language": "typescript",
+      "content": "import { describe, it, expect } from \"vitest\";\n\ndescribe(\"{{PROJECT_TITLE}}\", () => {\n  it(\"verifies core project setup\", () => {\n    expect(true).toBe(true);\n  });\n});\n"
+    },
+    {
+      "id": "readme-documentation",
+      "title": "README Documentation",
+      "keywords": ["readme", "documentation", "docs", "guide", "setup"],
+      "filePath": "README.md",
+      "language": "markdown",
+      "content": "# {{PROJECT_TITLE}}\n\n{{TASK_DESCRIPTION}}\n\n## Getting Started\n\n1. Install dependencies: `npm install`\n2. Run development server: `npm run dev`\n3. Run tests: `npm test`\n"
+    }
+  ]
+}

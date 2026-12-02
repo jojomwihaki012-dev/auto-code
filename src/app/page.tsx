@@ -14,6 +14,7 @@ import {
   findFileByPath,
   upsertFileInTree,
 } from "@/lib/demoAgent";
+import { findLibrarySteps } from "@/lib/libraryAgent";
 import {
   ActivityEvent,
   AgentMode,
@@ -81,26 +82,26 @@ function computeTypingTick(
   speed: TypingSpeed
 ): { chunkSize: number; delayMs: number } {
   const speedMultiplier =
-    speed === "slow" ? 1.85 : speed === "fast" ? 0.45 : 1.0;
+    speed === "slow" ? 1.6 : speed === "fast" ? 0.45 : 1.0;
 
-  // 1-3 characters per tick
-  const chunkSize = speed === "fast" ? 2 + Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * 2);
+  // 1 character per tick for ~20 chars/sec at Normal
+  const chunkSize = speed === "fast" ? 2 : 1;
   const nextChar = text[index] ?? "";
 
-  // Base delay calibrated for ~40-70 chars/sec at Normal (avg ~1.5 chars per ~25ms = ~60 chars/sec)
-  let delayMs = (18 + Math.random() * 14) * speedMultiplier;
+  // Base delay calibrated for ~20 chars/sec at Normal (~45-55ms per char)
+  let delayMs = (42 + Math.random() * 18) * speedMultiplier;
 
   if (nextChar === " ") {
-    delayMs += (15 + Math.random() * 25) * speedMultiplier;
+    delayMs += (20 + Math.random() * 25) * speedMultiplier;
   } else if (nextChar === "\n") {
-    delayMs += (55 + Math.random() * 80) * speedMultiplier;
+    delayMs += (70 + Math.random() * 90) * speedMultiplier;
   } else if (nextChar === "{" || nextChar === "}" || nextChar === ";") {
-    delayMs += (65 + Math.random() * 90) * speedMultiplier;
+    delayMs += (75 + Math.random() * 95) * speedMultiplier;
   }
 
   // Occasional brief "thinking" pause at line/statement boundaries
   if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.04) {
-    delayMs += (220 + Math.random() * 280) * speedMultiplier;
+    delayMs += (220 + Math.random() * 260) * speedMultiplier;
   }
 
   return { chunkSize, delayMs: Math.round(delayMs) };
@@ -251,7 +252,27 @@ export default function CodeBonaIDEPage() {
   };
 
   const handleStartSession = (nextConfig: SessionConfig) => {
-    const newPlan = buildDemoPlan(nextConfig.task);
+    const libraryMatches = findLibrarySteps(nextConfig.task);
+    const newPlan =
+      libraryMatches.length > 0
+        ? {
+            tasks: libraryMatches.map((m) => ({
+              id: m.id,
+              title: `${m.title} (${m.filePath})`,
+              status: "pending" as const,
+              filePath: m.filePath,
+            })),
+            steps: libraryMatches.map((m) => ({
+              id: m.id,
+              taskTitle: `${m.title} (${m.filePath})`,
+              action: "create" as const,
+              filePath: m.filePath,
+              language: m.language,
+              code: m.content,
+            })),
+          }
+        : { tasks: [], steps: [] };
+
     planRef.current = newPlan;
     stepIndexRef.current = 0;
     charIndexRef.current = 0;
@@ -264,7 +285,20 @@ export default function CodeBonaIDEPage() {
     setPreviewHtml(DEFAULT_PREVIEW_HTML);
     setActivities([]);
     appendTerminal(`$ codebona start --task "${nextConfig.task}"`, "command");
-    appendActivity("Started autonomous coding session (DEMO MODE)", "system");
+
+    if (agentMode === "demo" && libraryMatches.length === 0) {
+      const msg =
+        "No suitable recipe found in codebona-library-agent.json for this task. Try keywords like landing, contact, faq, dark mode, tabs, modal, python, java, sql, test, or readme.";
+      appendTerminal(msg, "info");
+      appendActivity(msg, "system");
+    } else {
+      appendActivity(
+        agentMode === "live"
+          ? "Started live AI coding session"
+          : `Started Library Mode (${libraryMatches.length} matching recipes)`,
+        "system"
+      );
+    }
 
     startSession(nextConfig);
   };
