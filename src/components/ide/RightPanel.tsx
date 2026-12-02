@@ -11,9 +11,10 @@ import {
   Smartphone,
   RefreshCw,
 } from "lucide-react";
-import { ActivityEvent, AgentTask, SessionStatus } from "@/types/agent";
+import { ActivityEvent, AgentMode, AgentTask, SessionStatus } from "@/types/agent";
 
 interface RightPanelProps {
+  agentMode: AgentMode;
   status: SessionStatus;
   currentTaskTitle: string | null;
   tasks: AgentTask[];
@@ -22,6 +23,7 @@ interface RightPanelProps {
 }
 
 export function RightPanel({
+  agentMode,
   status,
   currentTaskTitle,
   tasks,
@@ -113,8 +115,20 @@ export function RightPanel({
               <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Current Task
               </span>
-              <span className="text-[10px] font-mono text-amber-300">
-                DEMO MODE
+              <span
+                className={`text-[10px] font-mono ${
+                  agentMode === "live"
+                    ? "text-emerald-300"
+                    : agentMode === "library"
+                    ? "text-purple-300"
+                    : "text-amber-300"
+                }`}
+              >
+                {agentMode === "live"
+                  ? "LIVE AGENT"
+                  : agentMode === "library"
+                  ? "LIBRARY AGENT"
+                  : "DEMO MODE"}
               </span>
             </div>
             <p className="text-xs font-medium text-zinc-100">

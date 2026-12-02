@@ -153,7 +153,7 @@ export default function CodeBonaIDEPage() {
   const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
     {
       id: "init-1",
-      text: "CodeBona AI Workspace initialized (DEMO MODE).",
+      text: "CodeBona AI Workspace initialized.",
       type: "info",
       timestamp: "--:--:--",
     },
@@ -777,6 +777,7 @@ export default function CodeBonaIDEPage() {
           } lg:block lg:min-h-0`}
         >
           <RightPanel
+            agentMode={agentMode}
             status={status}
             currentTaskTitle={currentTaskTitle}
             tasks={tasks}
