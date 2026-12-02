@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  FolderSync,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -24,6 +25,8 @@ interface TopBarProps {
   remainingBreakSeconds: number;
   progressPercent: number;
   cycleCount: number;
+  localFolderName: string | null;
+  onConnectLocalFolder: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -69,6 +72,8 @@ export function TopBar({
   remainingBreakSeconds,
   progressPercent,
   cycleCount,
+  localFolderName,
+  onConnectLocalFolder,
   onOpenConfig,
   onPause,
   onResume,
@@ -204,6 +209,26 @@ export function TopBar({
 
         {/* Controls */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onConnectLocalFolder}
+            title={
+              localFolderName
+                ? `Syncing files to local folder: ${localFolderName} (open this folder in VS Code)`
+                : "Sync files to a local folder on your PC so VS Code updates live"
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+              localFolderName
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800 hover:border-purple-500/40"
+            }`}
+          >
+            <FolderSync className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">
+              {localFolderName ? `Synced: ${localFolderName}` : "Sync VS Code"}
+            </span>
+          </button>
+
           {installPrompt && !isInstalled && (
             <button
               type="button"

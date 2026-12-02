@@ -16,6 +16,12 @@ import {
 } from "@/lib/demoAgent";
 import { findLibrarySteps } from "@/lib/libraryAgent";
 import {
+  LocalDirHandle,
+  isLocalFolderSyncSupported,
+  pickLocalFolder,
+  writeFileToLocalFolder,
+} from "@/lib/localFolderSync";
+import {
   ActivityEvent,
   AgentMode,
   AgentTask,
@@ -125,6 +131,8 @@ export default function CodeBonaIDEPage() {
   const [agentMode, setAgentMode] = useState<AgentMode>("demo");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
+  const [localFolderName, setLocalFolderName] = useState<string | null>(null);
+  const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [uploadJob, setUploadJob] = useState<{
     filePath: string;
     language: string;
@@ -304,6 +312,30 @@ export default function CodeBonaIDEPage() {
     }
 
     startSession(nextConfig);
+  };
+
+  const handleConnectLocalFolder = async () => {
+    if (!isLocalFolderSyncSupported()) {
+      appendTerminal(
+        "Local Folder Sync requires Chrome, Edge, or another browser supporting the File System Access API.",
+        "stderr"
+      );
+      return;
+    }
+    try {
+      const handle = await pickLocalFolder();
+      if (handle) {
+        localDirHandleRef.current = handle;
+        setLocalFolderName(handle.name);
+        appendTerminal(
+          `✓ Connected local folder "${handle.name}" for live VS Code sync.`,
+          "success"
+        );
+        appendActivity(`Connected local folder: ${handle.name}`, "system");
+      }
+    } catch {
+      // User cancelled picker
+    }
   };
 
   const handleStopSession = () => {
@@ -541,6 +573,14 @@ export default function CodeBonaIDEPage() {
             }),
           }).catch(() => {});
 
+          if (localDirHandleRef.current) {
+            writeFileToLocalFolder(
+              localDirHandleRef.current,
+              currentStep.filePath,
+              fullCode
+            ).catch(() => {});
+          }
+
           appendActivity(
             `${currentStep.action === "create" ? "Created" : "Updated"} ${currentStep.filePath}`,
             currentStep.action === "create" ? "create" : "edit",
@@ -603,6 +643,8 @@ export default function CodeBonaIDEPage() {
         remainingBreakSeconds={remainingBreakSeconds}
         progressPercent={progressPercent}
         cycleCount={cycleCount}
+        localFolderName={localFolderName}
+        onConnectLocalFolder={handleConnectLocalFolder}
         onOpenConfig={() => setIsConfigOpen(true)}
         onPause={pauseSession}
         onResume={resumeSession}
