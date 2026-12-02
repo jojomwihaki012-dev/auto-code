@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Editor, { OnMount } from "@monaco-editor/react";
-import { FileCode2, Sparkles, Gauge, Upload, Keyboard } from "lucide-react";
+import { FileCode2, Sparkles, Gauge, Upload, Keyboard, Maximize2, Minimize2 } from "lucide-react";
 import { TypingSpeed } from "@/types/agent";
 
 interface CodeEditorPanelProps {
@@ -13,6 +13,8 @@ interface CodeEditorPanelProps {
   typingSpeed: TypingSpeed;
   onChangeTypingSpeed: (speed: TypingSpeed) => void;
   onUploadFile: (fileName: string, content: string) => void;
+  isFocused: boolean;
+  onToggleFocus: () => void;
 }
 
 export function CodeEditorPanel({
@@ -23,6 +25,8 @@ export function CodeEditorPanel({
   typingSpeed,
   onChangeTypingSpeed,
   onUploadFile,
+  isFocused,
+  onToggleFocus,
 }: CodeEditorPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
@@ -128,6 +132,22 @@ export function CodeEditorPanel({
           <span className="text-[10px] uppercase tracking-wider font-mono text-zinc-500">
             {language}
           </span>
+          <button
+            type="button"
+            onClick={onToggleFocus}
+            title={isFocused ? "Exit Focus Mode" : "Focus Mode (Coding Only)"}
+            className={`p-1 rounded-md border transition cursor-pointer ${
+              isFocused
+                ? "bg-purple-600/25 border-purple-500/40 text-purple-200"
+                : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white"
+            }`}
+          >
+            {isFocused ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
       </div>
 

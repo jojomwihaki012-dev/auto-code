@@ -132,6 +132,7 @@ export default function CodeBonaIDEPage() {
   const [agentMode, setAgentMode] = useState<AgentMode>("demo");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
+  const [isEditorFocused, setIsEditorFocused] = useState(false);
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState(false);
@@ -718,35 +719,43 @@ export default function CodeBonaIDEPage() {
       </div>
 
       {/* Main IDE Workspace */}
-      <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[240px_1fr_360px]">
+      <main
+        className={`flex-1 min-h-0 flex flex-col ${
+          isEditorFocused ? "lg:grid lg:grid-cols-1" : "lg:grid lg:grid-cols-[240px_1fr_360px]"
+        }`}
+      >
         {/* Left: File Explorer */}
-        <div
-          className={`${
-            mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
-          } lg:block lg:min-h-0`}
-        >
-          <FileExplorer
-            files={files}
-            selectedPath={selectedPath}
-            aiEditingPath={aiEditingPath}
-            onSelectFile={(path) => {
-              setSelectedPath(path);
-              setMobileTab("editor");
-            }}
-          />
-        </div>
+        {!isEditorFocused && (
+          <div
+            className={`${
+              mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
+            } lg:block lg:min-h-0`}
+          >
+            <FileExplorer
+              files={files}
+              selectedPath={selectedPath}
+              aiEditingPath={aiEditingPath}
+              onSelectFile={(path) => {
+                setSelectedPath(path);
+                setMobileTab("editor");
+              }}
+            />
+          </div>
+        )}
 
         {/* Center: Code Editor + Bottom Terminal */}
         <div
           className={`${
-            mobileTab === "editor" || mobileTab === "terminal"
+            isEditorFocused || mobileTab === "editor" || mobileTab === "terminal"
               ? "flex-1 min-h-0 flex flex-col"
               : "hidden"
           } lg:flex lg:flex-col lg:min-h-0`}
         >
           <div
             className={`${
-              mobileTab === "terminal" ? "hidden lg:block" : "flex-1"
+              !isEditorFocused && mobileTab === "terminal"
+                ? "hidden lg:block"
+                : "flex-1"
             } lg:flex-1 min-h-0`}
           >
             <CodeEditorPanel
@@ -757,34 +766,40 @@ export default function CodeBonaIDEPage() {
               typingSpeed={typingSpeed}
               onChangeTypingSpeed={setTypingSpeed}
               onUploadFile={handleUploadFile}
+              isFocused={isEditorFocused}
+              onToggleFocus={() => setIsEditorFocused((v) => !v)}
             />
           </div>
-          <div
-            className={`${
-              mobileTab === "terminal"
-                ? "flex-1 min-h-0"
-                : "hidden lg:block lg:h-48"
-            }`}
-          >
-            <TerminalPanel lines={terminalLines} />
-          </div>
+          {!isEditorFocused && (
+            <div
+              className={`${
+                mobileTab === "terminal"
+                  ? "flex-1 min-h-0"
+                  : "hidden lg:block lg:h-48"
+              }`}
+            >
+              <TerminalPanel lines={terminalLines} />
+            </div>
+          )}
         </div>
 
         {/* Right: AI Activity & Website Preview */}
-        <div
-          className={`${
-            mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
-          } lg:block lg:min-h-0`}
-        >
-          <RightPanel
-            agentMode={agentMode}
-            status={status}
-            currentTaskTitle={currentTaskTitle}
-            tasks={tasks}
-            activities={activities}
-            previewHtml={previewHtml}
-          />
-        </div>
+        {!isEditorFocused && (
+          <div
+            className={`${
+              mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
+            } lg:block lg:min-h-0`}
+          >
+            <RightPanel
+              agentMode={agentMode}
+              status={status}
+              currentTaskTitle={currentTaskTitle}
+              tasks={tasks}
+              activities={activities}
+              previewHtml={previewHtml}
+            />
+          </div>
+        )}
       </main>
 
       <SessionConfigModal
