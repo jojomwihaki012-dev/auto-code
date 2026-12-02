@@ -98,7 +98,7 @@ export function TopBar({
                   </span>
                 ) : (
                   <span
-                    title="Simulated autonomous coding agent. Set OPENAI_API_KEY on the server to enable Live Agent."
+                    title="Simulated autonomous coding agent. Set GEMINI_API_KEY on the server to enable Live Agent."
                     className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"
                   >
                     DEMO MODE

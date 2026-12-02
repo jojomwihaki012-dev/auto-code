@@ -102,7 +102,7 @@ export function SessionConfigModal({
               <p>
                 <strong>DEMO MODE:</strong>{" "}
                 {agentReason ||
-                  "No server-side AI API key is configured. Set OPENAI_API_KEY in your server environment to enable the real AI coding agent."}
+                  "No server-side Gemini API key is configured. Set GEMINI_API_KEY in your server environment to enable the real AI coding agent."}
               </p>
             </div>
           )}
