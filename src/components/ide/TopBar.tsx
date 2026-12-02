@@ -13,6 +13,7 @@ import {
   Cpu,
   Download,
   FolderSync,
+  Plug,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -27,6 +28,8 @@ interface TopBarProps {
   cycleCount: number;
   localFolderName: string | null;
   onConnectLocalFolder: () => void;
+  bridgeConnected: boolean;
+  onToggleBridge: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -74,6 +77,8 @@ export function TopBar({
   cycleCount,
   localFolderName,
   onConnectLocalFolder,
+  bridgeConnected,
+  onToggleBridge,
   onOpenConfig,
   onPause,
   onResume,
@@ -226,6 +231,26 @@ export function TopBar({
             <FolderSync className="h-3.5 w-3.5" />
             <span className="hidden md:inline">
               {localFolderName ? `Synced: ${localFolderName}` : "Sync VS Code"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleBridge}
+            title={
+              bridgeConnected
+                ? "Connected to VS Code WebSocket Bridge (ws://127.0.0.1:4545)"
+                : "Connect to VS Code WebSocket Bridge (ws://127.0.0.1:4545)"
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+              bridgeConnected
+                ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800 hover:border-cyan-500/40"
+            }`}
+          >
+            <Plug className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">
+              {bridgeConnected ? "Bridge On" : "VS Code Bridge"}
             </span>
           </button>
 

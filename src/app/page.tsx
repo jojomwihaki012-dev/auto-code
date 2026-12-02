@@ -21,6 +21,7 @@ import {
   pickLocalFolder,
   writeFileToLocalFolder,
 } from "@/lib/localFolderSync";
+import { VSCodeBridgeClient } from "@/lib/vscodeBridge";
 import {
   ActivityEvent,
   AgentMode,
@@ -133,6 +134,8 @@ export default function CodeBonaIDEPage() {
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
+  const [bridgeConnected, setBridgeConnected] = useState(false);
+  const bridgeRef = useRef<VSCodeBridgeClient | null>(null);
   const [uploadJob, setUploadJob] = useState<{
     filePath: string;
     language: string;
@@ -335,6 +338,27 @@ export default function CodeBonaIDEPage() {
       }
     } catch {
       // User cancelled picker
+    }
+  };
+
+  const handleToggleBridge = () => {
+    if (!bridgeRef.current) {
+      bridgeRef.current = new VSCodeBridgeClient((connected) => {
+        setBridgeConnected(connected);
+        if (connected) {
+          appendTerminal(
+            "✓ Connected to VS Code WebSocket Bridge (ws://127.0.0.1:4545).",
+            "success"
+          );
+          appendActivity("Connected to VS Code WebSocket Bridge", "system");
+        }
+      });
+    }
+    if (bridgeConnected) {
+      bridgeRef.current.disconnect();
+      appendTerminal("Disconnected from VS Code Bridge.", "info");
+    } else {
+      bridgeRef.current.connect();
     }
   };
 
@@ -544,7 +568,15 @@ export default function CodeBonaIDEPage() {
           fullCode.length,
           charIndexRef.current + chunkSize
         );
+        const newChunk = fullCode.slice(charIndexRef.current, nextCharIndex);
         const partialCode = fullCode.slice(0, nextCharIndex);
+
+        if (charIndexRef.current === 0) {
+          bridgeRef.current?.sendOpen(currentStep.filePath);
+        }
+        if (newChunk) {
+          bridgeRef.current?.sendType(newChunk);
+        }
 
         setAiEditingPath(currentStep.filePath);
         setSelectedPath(currentStep.filePath);
@@ -645,6 +677,8 @@ export default function CodeBonaIDEPage() {
         cycleCount={cycleCount}
         localFolderName={localFolderName}
         onConnectLocalFolder={handleConnectLocalFolder}
+        bridgeConnected={bridgeConnected}
+        onToggleBridge={handleToggleBridge}
         onOpenConfig={() => setIsConfigOpen(true)}
         onPause={pauseSession}
         onResume={resumeSession}
