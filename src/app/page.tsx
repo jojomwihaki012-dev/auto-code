@@ -37,6 +37,7 @@ import { FileExplorer } from "@/components/ide/FileExplorer";
 import { CodeEditorPanel } from "@/components/ide/CodeEditorPanel";
 import { RightPanel } from "@/components/ide/RightPanel";
 import { TerminalPanel } from "@/components/ide/TerminalPanel";
+import { FullScreenCodingMode } from "@/components/ide/FullScreenCodingMode";
 
 const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
 <html>
@@ -136,6 +137,7 @@ export default function CodeBonaIDEPage() {
   const [showTerminal, setShowTerminal] = useState(true);
   const [terminalHeight, setTerminalHeight] = useState(140);
   const [showPanels, setShowPanels] = useState(true);
+  const [isCodingModeOpen, setIsCodingModeOpen] = useState(false);
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState(false);
@@ -320,6 +322,7 @@ export default function CodeBonaIDEPage() {
 
     setShowPanels(false);
     setShowTerminal(true);
+    setIsCodingModeOpen(true);
     startSession(nextConfig);
   };
 
@@ -672,25 +675,174 @@ export default function CodeBonaIDEPage() {
     [files, selectedPath]
   );
 
-  // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to open Start Coding modal
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        e.preventDefault();
-        setIsConfigOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
   return (
-    <main className="h-screen w-screen bg-[#1e1e1e] overflow-hidden m-0 p-0">
-      <CodeEditorPanel
-        language={activeFile?.language ?? "typescript"}
-        content={status === "idle" ? "" : activeFile?.content ?? ""}
-        isAiEditing={aiEditingPath === selectedPath}
+    <div className="h-screen w-screen flex flex-col bg-[#07070b] text-zinc-100 overflow-hidden">
+      <TopBar
+        agentMode={agentMode}
+        status={status}
+        remainingTotalSeconds={remainingTotalSeconds}
+        remainingWorkSeconds={remainingWorkSeconds}
+        remainingBreakSeconds={remainingBreakSeconds}
+        progressPercent={progressPercent}
+        cycleCount={cycleCount}
+        localFolderName={localFolderName}
+        onConnectLocalFolder={handleConnectLocalFolder}
+        bridgeConnected={bridgeConnected}
+        onToggleBridge={handleToggleBridge}
+        showTerminal={showTerminal}
+        onToggleTerminal={() => setShowTerminal((v) => !v)}
+        showPanels={showPanels}
+        onTogglePanels={() => setShowPanels((v) => !v)}
+        onOpenConfig={() => setIsConfigOpen(true)}
+        onPause={pauseSession}
+        onResume={resumeSession}
+        onStop={handleStopSession}
       />
+
+      {/* Mobile Panel Switcher */}
+      <div className="lg:hidden flex border-b border-zinc-800 bg-[#0b0c12]">
+        {[
+          { id: "explorer", label: "Files", icon: FolderTree },
+          { id: "editor", label: "Editor", icon: Code2 },
+          { id: "activity", label: "AI & Preview", icon: Activity },
+          { id: "terminal", label: "Terminal", icon: TerminalIcon },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = mobileTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() =>
+                setMobileTab(
+                  tab.id as "explorer" | "editor" | "activity" | "terminal"
+                )
+              }
+              className={`flex-1 py-2 flex items-center justify-center gap-1.5 text-xs font-medium border-b-2 transition ${
+                active
+                  ? "border-cyan-400 text-cyan-300 bg-zinc-900/50"
+                  : "border-transparent text-zinc-400"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main IDE Workspace */}
+      <main
+        className={`flex-1 min-h-0 flex flex-col ${
+          !showPanels || isEditorFocused
+            ? "lg:grid lg:grid-cols-1"
+            : "lg:grid lg:grid-cols-[240px_1fr_360px]"
+        }`}
+      >
+        {/* Left: File Explorer */}
+        {showPanels && !isEditorFocused && (
+          <div
+            className={`${
+              mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
+            } lg:block lg:min-h-0`}
+          >
+            <FileExplorer
+              files={files}
+              selectedPath={selectedPath}
+              aiEditingPath={aiEditingPath}
+              onSelectFile={(path) => {
+                setSelectedPath(path);
+                setMobileTab("editor");
+              }}
+            />
+          </div>
+        )}
+
+        {/* Center: Code Editor + Resizable Bottom Terminal */}
+        <div
+          className={`${
+            !showPanels ||
+            isEditorFocused ||
+            mobileTab === "editor" ||
+            mobileTab === "terminal"
+              ? "flex-1 min-h-0 flex flex-col"
+              : "hidden"
+          } lg:flex lg:flex-col lg:min-h-0`}
+        >
+          <div
+            className={`${
+              showPanels && !isEditorFocused && mobileTab === "terminal"
+                ? "hidden lg:block"
+                : "flex-1"
+            } lg:flex-1 min-h-0`}
+          >
+            <CodeEditorPanel
+              filePath={activeFile?.path ?? selectedPath}
+              language={activeFile?.language ?? "typescript"}
+              content={activeFile?.content ?? ""}
+              isAiEditing={aiEditingPath === selectedPath}
+              typingSpeed={typingSpeed}
+              onChangeTypingSpeed={setTypingSpeed}
+              onUploadFile={handleUploadFile}
+              isFocused={isEditorFocused}
+              onToggleFocus={() => setIsEditorFocused((v) => !v)}
+            />
+          </div>
+          {showTerminal && !isEditorFocused && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                title="Drag to resize terminal"
+                onMouseDown={(e) => {
+                  const startY = e.clientY;
+                  const startHeight = terminalHeight;
+                  const onMove = (ev: MouseEvent) => {
+                    const delta = startY - ev.clientY;
+                    setTerminalHeight(
+                      Math.min(420, Math.max(80, startHeight + delta))
+                    );
+                  };
+                  const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                  };
+                  window.addEventListener("mousemove", onMove);
+                  window.addEventListener("mouseup", onUp);
+                }}
+                className="hidden lg:block h-1 bg-zinc-900 hover:bg-cyan-500/50 cursor-row-resize transition-colors"
+              />
+              <div
+                style={{ height: `${terminalHeight}px` }}
+                className={`${
+                  mobileTab === "terminal" ? "flex-1 min-h-0" : "hidden lg:block"
+                } shrink-0`}
+              >
+                <TerminalPanel lines={terminalLines} />
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right: AI Activity & Website Preview */}
+        {showPanels && !isEditorFocused && (
+          <div
+            className={`${
+              mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
+            } lg:block lg:min-h-0`}
+          >
+            <RightPanel
+              agentMode={agentMode}
+              status={status}
+              currentTaskTitle={currentTaskTitle}
+              tasks={tasks}
+              activities={activities}
+              previewHtml={previewHtml}
+            />
+          </div>
+        )}
+      </main>
+
       <SessionConfigModal
         isOpen={isConfigOpen}
         agentMode={agentMode}
@@ -700,6 +852,14 @@ export default function CodeBonaIDEPage() {
         onClose={() => setIsConfigOpen(false)}
         onStart={handleStartSession}
       />
-    </main>
+
+      <FullScreenCodingMode
+        isOpen={isCodingModeOpen}
+        language={activeFile?.language ?? "typescript"}
+        content={activeFile?.content ?? ""}
+        isAiEditing={aiEditingPath === selectedPath}
+        onExit={() => setIsCodingModeOpen(false)}
+      />
+    </div>
   );
 }
