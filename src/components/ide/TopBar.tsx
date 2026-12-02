@@ -14,6 +14,8 @@ import {
   Download,
   FolderSync,
   Plug,
+  Terminal as TerminalIcon,
+  PanelLeft,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -30,6 +32,10 @@ interface TopBarProps {
   onConnectLocalFolder: () => void;
   bridgeConnected: boolean;
   onToggleBridge: () => void;
+  showTerminal: boolean;
+  onToggleTerminal: () => void;
+  showPanels: boolean;
+  onTogglePanels: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -79,6 +85,10 @@ export function TopBar({
   onConnectLocalFolder,
   bridgeConnected,
   onToggleBridge,
+  showTerminal,
+  onToggleTerminal,
+  showPanels,
+  onTogglePanels,
   onOpenConfig,
   onPause,
   onResume,
@@ -128,6 +138,92 @@ export function TopBar({
     }
   };
 
+  const isActiveCoding =
+    status === "working" || status === "break" || status === "paused";
+
+  if (isActiveCoding) {
+    return (
+      <header className="h-9 border-b border-zinc-800/80 bg-[#07070b] px-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className={`h-2 w-2 rounded-full shrink-0 ${meta.dotClass}`} />
+          <span className="text-xs font-medium text-zinc-200 truncate">
+            {meta.label}
+          </span>
+          <span className="text-xs font-mono text-zinc-400">
+            {formatDuration(remainingTotalSeconds)}
+          </span>
+          {status === "break" && (
+            <span className="text-xs font-mono text-purple-300">
+              Break {formatDuration(remainingBreakSeconds)}
+            </span>
+          )}
+          <div className="hidden sm:block w-24 h-1 rounded-full bg-zinc-900 overflow-hidden">
+            <div
+              className="h-full bg-cyan-400 transition-all duration-500"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onTogglePanels}
+            title={showPanels ? "Hide Side Panels" : "Show Side Panels"}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] transition cursor-pointer ${
+              showPanels
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <PanelLeft className="h-3 w-3" />
+            <span className="hidden sm:inline">Panels</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTerminal}
+            title={showTerminal ? "Hide Terminal" : "Show Terminal"}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] transition cursor-pointer ${
+              showTerminal
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <TerminalIcon className="h-3 w-3" />
+            <span className="hidden sm:inline">Terminal</span>
+          </button>
+
+          {status === "paused" ? (
+            <button
+              type="button"
+              onClick={onResume}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-cyan-600 hover:bg-cyan-500 text-white transition cursor-pointer"
+            >
+              <Play className="h-3 w-3" /> Resume
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onPause}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition cursor-pointer"
+            >
+              <Pause className="h-3 w-3" /> Pause
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onStop}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium text-rose-300 hover:bg-rose-500/15 transition cursor-pointer"
+          >
+            <Square className="h-3 w-3" /> Stop
+          </button>
+        </div>
+      </header>
+    );
+  }
+
   return (
     <header className="border-b border-zinc-800/90 bg-[#0b0c12] px-3 sm:px-5 py-2.5 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -174,9 +270,6 @@ export function TopBar({
           >
             <span className={`h-2 w-2 rounded-full ${meta.dotClass}`} />
             <span>{meta.label}</span>
-            {status === "working" && (
-              <span className="text-zinc-400">· Cycle {cycleCount}</span>
-            )}
           </div>
         </div>
 
@@ -191,25 +284,14 @@ export function TopBar({
             </span>
           </div>
 
-          {status === "break" ? (
-            <div className="flex flex-col items-end sm:items-center px-2.5 py-1 rounded-lg bg-purple-500/10 border border-purple-500/30">
-              <span className="text-[10px] uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                <Coffee className="h-3 w-3" /> Break
-              </span>
-              <span className="font-mono font-semibold text-purple-200">
-                {formatDuration(remainingBreakSeconds)}
-              </span>
-            </div>
-          ) : (
-            <div className="hidden md:flex flex-col items-center">
-              <span className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Next Break
-              </span>
-              <span className="font-mono text-zinc-300">
-                {formatDuration(remainingWorkSeconds)}
-              </span>
-            </div>
-          )}
+          <div className="hidden md:flex flex-col items-center">
+            <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+              Next Break
+            </span>
+            <span className="font-mono text-zinc-300">
+              {formatDuration(remainingWorkSeconds)}
+            </span>
+          </div>
         </div>
 
         {/* Controls */}

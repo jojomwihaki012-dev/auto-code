@@ -133,6 +133,9 @@ export default function CodeBonaIDEPage() {
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
   const [isEditorFocused, setIsEditorFocused] = useState(false);
+  const [showTerminal, setShowTerminal] = useState(true);
+  const [terminalHeight, setTerminalHeight] = useState(140);
+  const [showPanels, setShowPanels] = useState(true);
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState(false);
@@ -315,6 +318,8 @@ export default function CodeBonaIDEPage() {
       );
     }
 
+    setShowPanels(false);
+    setShowTerminal(true);
     startSession(nextConfig);
   };
 
@@ -365,6 +370,7 @@ export default function CodeBonaIDEPage() {
 
   const handleStopSession = () => {
     setAiEditingPath(null);
+    setShowPanels(true);
     appendTerminal("Session stopped by user.", "stderr");
     appendActivity("Session stopped", "system");
     stopSession();
@@ -680,6 +686,10 @@ export default function CodeBonaIDEPage() {
         onConnectLocalFolder={handleConnectLocalFolder}
         bridgeConnected={bridgeConnected}
         onToggleBridge={handleToggleBridge}
+        showTerminal={showTerminal}
+        onToggleTerminal={() => setShowTerminal((v) => !v)}
+        showPanels={showPanels}
+        onTogglePanels={() => setShowPanels((v) => !v)}
         onOpenConfig={() => setIsConfigOpen(true)}
         onPause={pauseSession}
         onResume={resumeSession}
@@ -721,11 +731,13 @@ export default function CodeBonaIDEPage() {
       {/* Main IDE Workspace */}
       <main
         className={`flex-1 min-h-0 flex flex-col ${
-          isEditorFocused ? "lg:grid lg:grid-cols-1" : "lg:grid lg:grid-cols-[240px_1fr_360px]"
+          !showPanels || isEditorFocused
+            ? "lg:grid lg:grid-cols-1"
+            : "lg:grid lg:grid-cols-[240px_1fr_360px]"
         }`}
       >
         {/* Left: File Explorer */}
-        {!isEditorFocused && (
+        {showPanels && !isEditorFocused && (
           <div
             className={`${
               mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
@@ -743,17 +755,20 @@ export default function CodeBonaIDEPage() {
           </div>
         )}
 
-        {/* Center: Code Editor + Bottom Terminal */}
+        {/* Center: Code Editor + Resizable Bottom Terminal */}
         <div
           className={`${
-            isEditorFocused || mobileTab === "editor" || mobileTab === "terminal"
+            !showPanels ||
+            isEditorFocused ||
+            mobileTab === "editor" ||
+            mobileTab === "terminal"
               ? "flex-1 min-h-0 flex flex-col"
               : "hidden"
           } lg:flex lg:flex-col lg:min-h-0`}
         >
           <div
             className={`${
-              !isEditorFocused && mobileTab === "terminal"
+              showPanels && !isEditorFocused && mobileTab === "terminal"
                 ? "hidden lg:block"
                 : "flex-1"
             } lg:flex-1 min-h-0`}
@@ -770,21 +785,44 @@ export default function CodeBonaIDEPage() {
               onToggleFocus={() => setIsEditorFocused((v) => !v)}
             />
           </div>
-          {!isEditorFocused && (
-            <div
-              className={`${
-                mobileTab === "terminal"
-                  ? "flex-1 min-h-0"
-                  : "hidden lg:block lg:h-48"
-              }`}
-            >
-              <TerminalPanel lines={terminalLines} />
-            </div>
+          {showTerminal && !isEditorFocused && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                title="Drag to resize terminal"
+                onMouseDown={(e) => {
+                  const startY = e.clientY;
+                  const startHeight = terminalHeight;
+                  const onMove = (ev: MouseEvent) => {
+                    const delta = startY - ev.clientY;
+                    setTerminalHeight(
+                      Math.min(420, Math.max(80, startHeight + delta))
+                    );
+                  };
+                  const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                  };
+                  window.addEventListener("mousemove", onMove);
+                  window.addEventListener("mouseup", onUp);
+                }}
+                className="hidden lg:block h-1 bg-zinc-900 hover:bg-cyan-500/50 cursor-row-resize transition-colors"
+              />
+              <div
+                style={{ height: `${terminalHeight}px` }}
+                className={`${
+                  mobileTab === "terminal" ? "flex-1 min-h-0" : "hidden lg:block"
+                } shrink-0`}
+              >
+                <TerminalPanel lines={terminalLines} />
+              </div>
+            </>
           )}
         </div>
 
         {/* Right: AI Activity & Website Preview */}
-        {!isEditorFocused && (
+        {showPanels && !isEditorFocused && (
           <div
             className={`${
               mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
