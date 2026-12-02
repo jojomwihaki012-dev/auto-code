@@ -1,0 +1,22 @@
+{
+  "users": [
+    {
+      "id": "8d108e9e-2dcd-47ca-acc2-c5dd1384b29f",
+      "name": "jacob",
+      "email": "jojomwihaki012@gmail.com",
+      "passwordHash": "43fd5475f3bfa61108e83c88751740b3:2cfe838fce77cc1e5f6f55071c221075013e8708835347ee698ceea80e2573a9b3716328c517cae870742d8b14f8594ae8d6292b20566c94355632a55288d00c",
+      "role": "admin",
+      "trialStartedAt": null,
+      "trialExpiresAt": null,
+      "subscriptionStatus": "none",
+      "subscriptionExpiresAt": null,
+      "createdAt": "2026-12-02T12:37:19.377Z"
+    }
+  ],
+  "payments": [],
+  "settings": {
+    "monthlyPriceKes": 1500,
+    "paybillOrTill": "174379",
+    "accountName": "CodeBona AI"
+  }
+}

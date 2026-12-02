@@ -16,6 +16,11 @@ import {
   Plug,
   Terminal as TerminalIcon,
   PanelLeft,
+  UserCircle2,
+  LogOut,
+  CreditCard,
+  Shield,
+  FolderKanban,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -36,6 +41,10 @@ interface TopBarProps {
   onToggleTerminal: () => void;
   showPanels: boolean;
   onTogglePanels: () => void;
+  userEmail?: string | null;
+  userRole?: string | null;
+  saveStatus?: "idle" | "saving" | "saved";
+  onLogout?: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -89,12 +98,17 @@ export function TopBar({
   onToggleTerminal,
   showPanels,
   onTogglePanels,
+  userEmail,
+  userRole,
+  saveStatus,
+  onLogout,
   onOpenConfig,
   onPause,
   onResume,
   onStop,
 }: TopBarProps) {
   const meta = STATUS_META[status];
+  const [accountOpen, setAccountOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<{
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -335,6 +349,80 @@ export function TopBar({
               {bridgeConnected ? "Bridge On" : "VS Code Bridge"}
             </span>
           </button>
+
+          {saveStatus === "saving" && (
+            <span className="text-[11px] font-mono text-zinc-400">
+              Saving...
+            </span>
+          )}
+          {saveStatus === "saved" && (
+            <span className="text-[11px] font-mono text-emerald-400">
+              Saved
+            </span>
+          )}
+
+          {userEmail && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAccountOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition cursor-pointer"
+              >
+                <UserCircle2 className="h-3.5 w-3.5 text-purple-400" />
+                <span className="hidden lg:inline max-w-[120px] truncate">
+                  {userEmail}
+                </span>
+              </button>
+
+              {accountOpen && (
+                <div className="absolute right-0 mt-2 w-52 rounded-xl border border-zinc-800 bg-[#0f1017] shadow-2xl py-1.5 z-50 text-xs">
+                  <div className="px-3 py-2 border-b border-zinc-800">
+                    <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                      My Account
+                    </p>
+                    <p className="text-zinc-200 font-medium truncate">
+                      {userEmail}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAccountOpen(false)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60 text-left cursor-pointer"
+                  >
+                    <FolderKanban className="h-3.5 w-3.5 text-cyan-400" />
+                    My Projects
+                  </button>
+                  <a
+                    href="/pricing"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    <CreditCard className="h-3.5 w-3.5 text-purple-400" />
+                    Subscription
+                  </a>
+                  {userRole === "admin" && (
+                    <a
+                      href="/admin"
+                      className="w-full flex items-center gap-2 px-3 py-2 text-amber-300 hover:bg-zinc-800/60"
+                    >
+                      <Shield className="h-3.5 w-3.5" />
+                      Admin Dashboard
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onLogout?.();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-rose-300 hover:bg-rose-500/10 border-t border-zinc-800 mt-1 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Log Out
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {installPrompt && !isInstalled && (
             <button

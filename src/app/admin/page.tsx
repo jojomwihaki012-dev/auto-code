@@ -31,6 +31,8 @@ export default function AdminDashboardPage() {
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [priceInput, setPriceInput] = useState("1500");
   const [search, setSearch] = useState("");
+  const [grantTarget, setGrantTarget] = useState<AdminUser | null>(null);
+  const [grantDuration, setGrantDuration] = useState<number | "permanent">(30);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -186,7 +188,17 @@ export default function AdminDashboardPage() {
                         ? new Date(u.trialExpiresAt).toLocaleTimeString()
                         : "—"}
                     </td>
-                    <td className="py-2.5 text-right space-x-2">
+                    <td className="py-2.5 text-right space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGrantTarget(u);
+                          setGrantDuration(30);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-purple-600/20 text-purple-300 border border-purple-500/30 cursor-pointer"
+                      >
+                        Grant Full Access
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -194,14 +206,23 @@ export default function AdminDashboardPage() {
                         }
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-600/20 text-cyan-300 border border-cyan-500/30 cursor-pointer"
                       >
-                        <CalendarPlus className="h-3 w-3" /> +30 Days
+                        <CalendarPlus className="h-3 w-3" /> +30d
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runAction({ action: "revoke_access", userId: u.id })
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-600/20 text-amber-300 border border-amber-500/30 cursor-pointer"
+                      >
+                        Revoke
                       </button>
                       <button
                         type="button"
                         onClick={() =>
                           runAction({ action: "suspend_user", userId: u.id })
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600/20 text-rose-300 border border-rose-500/30 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/20 text-rose-300 border border-rose-500/30 cursor-pointer"
                       >
                         <Ban className="h-3 w-3" /> Suspend
                       </button>
@@ -268,6 +289,67 @@ export default function AdminDashboardPage() {
             </table>
           </div>
         </div>
+        {/* Grant Full Access Modal */}
+        {grantTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#0f1017] p-6 space-y-4">
+              <h3 className="text-base font-semibold text-white">
+                Grant Full Access
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Select access duration for{" "}
+                <strong className="text-white">{grantTarget.email}</strong>:
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { label: "7 Days", value: 7 },
+                    { label: "30 Days", value: 30 },
+                    { label: "90 Days", value: 90 },
+                    { label: "180 Days", value: 180 },
+                    { label: "Permanent Access", value: "permanent" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    onClick={() => setGrantDuration(opt.value)}
+                    className={`py-2 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                      grantDuration === opt.value
+                        ? "bg-purple-600/25 border-purple-500 text-purple-200"
+                        : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setGrantTarget(null)}
+                  className="px-4 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await runAction({
+                      action: "grant_access",
+                      userId: grantTarget.id,
+                      durationDays: grantDuration,
+                    });
+                    setGrantTarget(null);
+                  }}
+                  className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-cyan-600 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Confirm &amp; Unlock
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

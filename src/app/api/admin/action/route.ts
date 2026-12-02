@@ -12,10 +12,12 @@ export async function POST(req: NextRequest) {
       | "approve_payment"
       | "grant_access"
       | "extend_30_days"
+      | "revoke_access"
       | "suspend_user"
       | "update_price";
     paymentId?: string;
     userId?: string;
+    durationDays?: number | "permanent";
     monthlyPriceKes?: number;
   };
 
@@ -62,15 +64,32 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === "grant_access" || body.action === "extend_30_days") {
+      const now = Date.now();
       const baseTime =
         user.subscriptionExpiresAt &&
-        new Date(user.subscriptionExpiresAt).getTime() > Date.now()
+        new Date(user.subscriptionExpiresAt).getTime() > now &&
+        body.action === "extend_30_days"
           ? new Date(user.subscriptionExpiresAt).getTime()
-          : Date.now();
+          : now;
+
       user.subscriptionStatus = "active";
-      user.subscriptionExpiresAt = new Date(
-        baseTime + 30 * 24 * 60 * 60 * 1000
-      ).toISOString();
+      if (body.durationDays === "permanent") {
+        user.subscriptionExpiresAt = "9999-12-31T23:59:59.999Z";
+      } else {
+        const days =
+          typeof body.durationDays === "number" && body.durationDays > 0
+            ? body.durationDays
+            : 30;
+        user.subscriptionExpiresAt = new Date(
+          baseTime + days * 24 * 60 * 60 * 1000
+        ).toISOString();
+      }
+      (user as unknown as Record<string, unknown>).grantedBy = admin.email;
+      (user as unknown as Record<string, unknown>).grantedAt =
+        new Date().toISOString();
+    } else if (body.action === "revoke_access") {
+      user.subscriptionStatus = "expired";
+      user.subscriptionExpiresAt = null;
     } else if (body.action === "suspend_user") {
       user.subscriptionStatus = "suspended";
     }

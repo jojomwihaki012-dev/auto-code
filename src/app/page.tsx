@@ -140,6 +140,11 @@ export default function CodeBonaIDEPage() {
   const [terminalHeight, setTerminalHeight] = useState(140);
   const [showPanels, setShowPanels] = useState(true);
   const [isCodingModeOpen, setIsCodingModeOpen] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
+    "idle"
+  );
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState(false);
@@ -192,11 +197,15 @@ export default function CodeBonaIDEPage() {
       .then((data) => {
         if (!data.authenticated) {
           router.push("/login");
-        } else if (
-          data.user?.accessStatus === "expired" ||
-          data.user?.accessStatus === "suspended"
-        ) {
-          router.push("/pricing");
+        } else {
+          setUserEmail(data.user?.email ?? null);
+          setUserRole(data.user?.role ?? null);
+          if (
+            data.user?.accessStatus === "expired" ||
+            data.user?.accessStatus === "suspended"
+          ) {
+            router.push("/pricing");
+          }
         }
       })
       .catch(() => {});
@@ -240,6 +249,7 @@ export default function CodeBonaIDEPage() {
   useEffect(() => {
     if (status === "idle") return;
     const timer = setTimeout(() => {
+      setSaveStatus("saving");
       fetch("/api/agent/workspace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -250,7 +260,11 @@ export default function CodeBonaIDEPage() {
           activities: activities.slice(0, 30),
           previewHtml,
         }),
-      }).catch(() => {});
+      })
+        .then((r) => {
+          if (r.ok) setSaveStatus("saved");
+        })
+        .catch(() => {});
     }, 1200);
     return () => clearTimeout(timer);
   }, [status, config.task, files, tasks, activities, previewHtml]);
@@ -717,9 +731,16 @@ export default function CodeBonaIDEPage() {
         onToggleBridge={handleToggleBridge}
         showTerminal={showTerminal}
         onToggleTerminal={() => setShowTerminal((v) => !v)}
-        showPanels={showPanels}
-        onTogglePanels={() => setShowPanels((v) => !v)}
-        onOpenConfig={() => setIsConfigOpen(true)}
+          showPanels={showPanels}
+          onTogglePanels={() => setShowPanels((v) => !v)}
+          userEmail={userEmail}
+          userRole={userRole}
+          saveStatus={saveStatus}
+          onLogout={async () => {
+            await fetch("/api/auth/logout", { method: "POST" });
+            router.push("/login");
+          }}
+          onOpenConfig={() => setIsConfigOpen(true)}
         onPause={pauseSession}
         onResume={resumeSession}
         onStop={handleStopSession}
