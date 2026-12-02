@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   FolderTree,
   Code2,
@@ -116,6 +117,7 @@ function computeTypingTick(
 }
 
 export default function CodeBonaIDEPage() {
+  const router = useRouter();
   const {
     status,
     config,
@@ -183,8 +185,22 @@ export default function CodeBonaIDEPage() {
   const typingSpeedRef = useRef<TypingSpeed>(typingSpeed);
   typingSpeedRef.current = typingSpeed;
 
-  // Check server-side AI agent availability
+  // Check server-side AI agent availability & auth session
   useEffect(() => {
+    fetch("/api/auth/me")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!data.authenticated) {
+          router.push("/login");
+        } else if (
+          data.user?.accessStatus === "expired" ||
+          data.user?.accessStatus === "suspended"
+        ) {
+          router.push("/pricing");
+        }
+      })
+      .catch(() => {});
+
     fetch("/api/agent/status")
       .then((res) => res.json())
       .then((data) => {
@@ -271,7 +287,17 @@ export default function CodeBonaIDEPage() {
     ]);
   };
 
-  const handleStartSession = (nextConfig: SessionConfig) => {
+  const handleStartSession = async (nextConfig: SessionConfig) => {
+    const trialRes = await fetch("/api/trial/start", { method: "POST" });
+    if (trialRes.status === 401) {
+      router.push("/login");
+      return;
+    }
+    if (trialRes.status === 403) {
+      router.push("/pricing");
+      return;
+    }
+
     const libraryMatches = findLibrarySteps(nextConfig.task);
     const newPlan =
       libraryMatches.length > 0

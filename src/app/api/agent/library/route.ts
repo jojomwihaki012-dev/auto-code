@@ -1,10 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
+import { getSessionUser, checkUserAccess } from "@/lib/db";
 
 const WORKSPACE_ROOT = path.join(process.cwd(), ".codebona-workspace", "default");
 
 export async function POST(req: NextRequest) {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  const access = checkUserAccess(user);
+  if (!access.hasAccess) {
+    return NextResponse.json(
+      { error: "Active trial or subscription required.", accessStatus: access.status },
+      { status: 403 }
+    );
+  }
+
   try {
     const { filePath, content } = (await req.json()) as {
       filePath?: string;
