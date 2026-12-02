@@ -905,6 +905,15 @@ export default function CodeBonaIDEPage() {
         language={activeFile?.language ?? "typescript"}
         content={activeFile?.content ?? ""}
         isAiEditing={aiEditingPath === selectedPath}
+        stage={
+          status === "break"
+            ? "Taking a break"
+            : status === "paused"
+            ? "Paused"
+            : aiEditingPath
+            ? "Coding"
+            : "Continuing"
+        }
         onExit={() => setIsCodingModeOpen(false)}
       />
     </div>

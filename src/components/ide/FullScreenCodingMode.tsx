@@ -8,6 +8,7 @@ interface FullScreenCodingModeProps {
   language: string;
   content: string;
   isAiEditing: boolean;
+  stage?: string;
   onExit: () => void;
 }
 
@@ -16,6 +17,7 @@ export function FullScreenCodingMode({
   language,
   content,
   isAiEditing,
+  stage,
   onExit,
 }: FullScreenCodingModeProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
@@ -52,6 +54,11 @@ export function FullScreenCodingMode({
 
   return (
     <div className="fixed inset-0 z-50 h-screen w-screen bg-[#1e1e1e] overflow-hidden m-0 p-0">
+      {stage && (
+        <div className="fixed bottom-2.5 right-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-cyan-300 border border-zinc-800/80 pointer-events-none">
+          Stage: {stage}
+        </div>
+      )}
       <button
         type="button"
         onClick={onExit}
