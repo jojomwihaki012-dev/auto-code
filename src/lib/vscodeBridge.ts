@@ -46,4 +46,28 @@ export class VSCodeBridgeClient {
       this.ws.send(JSON.stringify({ type: "type", text }));
     }
   }
+
+  sendPause() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "pause" }));
+    }
+  }
+
+  sendResume() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "resume" }));
+    }
+  }
+
+  sendStop() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "stop" }));
+    }
+  }
+
+  sendSetSpeed(wpm: number) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "setSpeed", wpm }));
+    }
+  }
 }
