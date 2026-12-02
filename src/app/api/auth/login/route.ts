@@ -5,8 +5,18 @@ import {
   signSessionToken,
   SESSION_COOKIE,
 } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
+  const ip = req.headers.get("x-forwarded-for") || "local";
+  const rl = checkRateLimit(`login:${ip}`, 15, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Please wait a minute and try again." },
+      { status: 429 }
+    );
+  }
+
   try {
     const { email, password } = (await req.json()) as {
       email?: string;

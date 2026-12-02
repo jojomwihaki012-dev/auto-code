@@ -7,8 +7,18 @@ import {
   signSessionToken,
   SESSION_COOKIE,
 } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
+  const ip = req.headers.get("x-forwarded-for") || "local";
+  const rl = checkRateLimit(`register:${ip}`, 10, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many registration attempts. Please wait a minute." },
+      { status: 429 }
+    );
+  }
+
   try {
     const { name, email, password } = (await req.json()) as {
       name?: string;

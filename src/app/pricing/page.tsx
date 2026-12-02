@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   ArrowLeft,
 } from "lucide-react";
+import { CustomerCare } from "@/components/CustomerCare";
 
 interface MeResponse {
   authenticated: boolean;
@@ -298,6 +299,10 @@ export default function PricingPage() {
               </div>
             )}
           </div>
+        </div>
+
+        <div className="mt-8">
+          <CustomerCare />
         </div>
       </div>
     </div>

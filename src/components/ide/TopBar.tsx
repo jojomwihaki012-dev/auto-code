@@ -399,6 +399,26 @@ export function TopBar({
                     <CreditCard className="h-3.5 w-3.5 text-purple-400" />
                     Subscription
                   </a>
+                  <a
+                    href="/guide"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    How to Use
+                  </a>
+                  <a
+                    href="/security"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    Security &amp; Privacy
+                  </a>
+                  <a
+                    href="https://wa.me/254701265762?text=Hello%20CodeBona%20AI%20Customer%20Support.%20I%20need%20help%20with%20my%20account."
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-emerald-300 hover:bg-emerald-500/10"
+                  >
+                    WhatsApp Support
+                  </a>
                   {userRole === "admin" && (
                     <a
                       href="/admin"

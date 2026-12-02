@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Cpu, Lock, Mail, User, ArrowRight } from "lucide-react";
+import { CustomerCare } from "@/components/CustomerCare";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -163,6 +164,18 @@ export default function LoginPage() {
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
+
+        <div className="mt-6 pt-5 border-t border-zinc-800 space-y-3">
+          <div className="flex justify-center gap-4 text-xs text-zinc-400">
+            <a href="/guide" className="hover:text-cyan-300">
+              How to Use
+            </a>
+            <a href="/security" className="hover:text-cyan-300">
+              Security &amp; Privacy
+            </a>
+          </div>
+          <CustomerCare compact />
+        </div>
       </div>
     </div>
   );
