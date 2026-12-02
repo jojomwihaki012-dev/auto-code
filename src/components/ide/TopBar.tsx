@@ -393,6 +393,14 @@ export function TopBar({
                     My Projects
                   </button>
                   <a
+                    href="/api/agent/export"
+                    download="codebona-project.zip"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-400" />
+                    Download Project (.zip)
+                  </a>
+                  <a
                     href="/pricing"
                     className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
                   >
