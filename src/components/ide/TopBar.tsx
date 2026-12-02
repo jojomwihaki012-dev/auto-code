@@ -91,10 +91,17 @@ export function TopBar({
                 </span>
                 {agentMode === "live" ? (
                   <span
-                    title="Connected to real server-side AI coding agent."
+                    title="Connected to real server-side Gemini AI coding agent."
                     className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
                   >
                     LIVE AGENT
+                  </span>
+                ) : agentMode === "library" ? (
+                  <span
+                    title="Connected to local codebona-library-agent.json (23 recipes, 11 templates). No API key required."
+                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30"
+                  >
+                    LIBRARY AGENT
                   </span>
                 ) : (
                   <span

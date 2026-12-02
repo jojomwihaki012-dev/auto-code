@@ -5,7 +5,7 @@ export type SessionStatus =
   | "paused"
   | "completed";
 
-export type AgentMode = "demo" | "live";
+export type AgentMode = "demo" | "library" | "live";
 
 export type TypingSpeed = "slow" | "normal" | "fast";
 

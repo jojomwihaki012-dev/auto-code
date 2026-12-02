@@ -174,6 +174,9 @@ export default function CodeBonaIDEPage() {
         if (data.liveAvailable) {
           setAgentMode("live");
           setAgentReason(undefined);
+        } else if (data.libraryAvailable) {
+          setAgentMode("library");
+          setAgentReason(data.reason);
         } else {
           setAgentMode("demo");
           setAgentReason(data.reason);
@@ -528,6 +531,16 @@ export default function CodeBonaIDEPage() {
           if (currentStep.previewHtml) {
             setPreviewHtml(currentStep.previewHtml);
           }
+          // Persist actual file to .codebona-workspace/default on disk
+          fetch("/api/agent/library", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filePath: currentStep.filePath,
+              content: fullCode,
+            }),
+          }).catch(() => {});
+
           appendActivity(
             `${currentStep.action === "create" ? "Created" : "Updated"} ${currentStep.filePath}`,
             currentStep.action === "create" ? "create" : "edit",
