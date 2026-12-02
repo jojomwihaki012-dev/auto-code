@@ -588,12 +588,10 @@ export default function CodeBonaIDEPage() {
       const currentStep = steps[stepIndexRef.current];
 
       if (!currentStep) {
-        // Loop back to continuous optimization pass
-        stepIndexRef.current = 0;
-        charIndexRef.current = 0;
-        appendTerminal("$ codebona optimize --pass next", "command");
-        appendActivity("Starting next optimization & refinement pass", "system");
-        timeoutId = setTimeout(tickDemo, 600);
+        setAiEditingPath(null);
+        setCurrentTaskTitle("All tasks completed");
+        appendTerminal("✓ All planned coding tasks completed.", "success");
+        appendActivity("Completed all planned coding tasks", "system");
         return;
       }
 

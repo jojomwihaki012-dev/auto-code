@@ -53,7 +53,7 @@ export function FullScreenCodingMode({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 h-screen w-screen bg-[#1e1e1e] overflow-hidden m-0 p-0">
+    <div className="fixed inset-0 z-50 h-dvh w-screen flex flex-col bg-[#1e1e1e] overflow-hidden m-0 p-0">
       {stage && (
         <div className="fixed bottom-2.5 right-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-cyan-300 border border-zinc-800/80 pointer-events-none">
           Stage: {stage}
@@ -67,29 +67,31 @@ export function FullScreenCodingMode({
       >
         Esc
       </button>
-      <Editor
-        height="100%"
-        width="100%"
-        language={language}
-        value={content}
-        theme="vs-dark"
-        onMount={handleEditorMount}
-        options={{
-          readOnly: false,
-          minimap: { enabled: false },
-          fontSize: 14,
-          lineNumbers: "on",
-          scrollBeyondLastLine: false,
-          automaticLayout: true,
-          padding: { top: 0, bottom: 0 },
-          fontFamily: "var(--font-geist-mono), monospace",
-          renderLineHighlight: "all",
-          cursorBlinking: "blink",
-          cursorStyle: "line",
-          smoothScrolling: true,
-          tabSize: 2,
-        }}
-      />
+      <div className="flex-1 min-h-0 w-full">
+        <Editor
+          height="100%"
+          width="100%"
+          language={language}
+          value={content}
+          theme="vs-dark"
+          onMount={handleEditorMount}
+          options={{
+            readOnly: false,
+            minimap: { enabled: false },
+            fontSize: 14,
+            lineNumbers: "on",
+            scrollBeyondLastLine: false,
+            automaticLayout: true,
+            padding: { top: 0, bottom: 0 },
+            fontFamily: "var(--font-geist-mono), monospace",
+            renderLineHighlight: "all",
+            cursorBlinking: "blink",
+            cursorStyle: "line",
+            smoothScrolling: true,
+            tabSize: 2,
+          }}
+        />
+      </div>
     </div>
   );
 }
