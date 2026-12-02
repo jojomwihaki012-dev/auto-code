@@ -672,32 +672,38 @@ export default function CodeBonaIDEPage() {
     [files, selectedPath]
   );
 
+  const isActiveCoding =
+    status === "working" || status === "break" || status === "paused";
+
   return (
     <div className="h-screen w-screen flex flex-col bg-[#07070b] text-zinc-100 overflow-hidden">
-      <TopBar
-        agentMode={agentMode}
-        status={status}
-        remainingTotalSeconds={remainingTotalSeconds}
-        remainingWorkSeconds={remainingWorkSeconds}
-        remainingBreakSeconds={remainingBreakSeconds}
-        progressPercent={progressPercent}
-        cycleCount={cycleCount}
-        localFolderName={localFolderName}
-        onConnectLocalFolder={handleConnectLocalFolder}
-        bridgeConnected={bridgeConnected}
-        onToggleBridge={handleToggleBridge}
-        showTerminal={showTerminal}
-        onToggleTerminal={() => setShowTerminal((v) => !v)}
-        showPanels={showPanels}
-        onTogglePanels={() => setShowPanels((v) => !v)}
-        onOpenConfig={() => setIsConfigOpen(true)}
-        onPause={pauseSession}
-        onResume={resumeSession}
-        onStop={handleStopSession}
-      />
+      {!isActiveCoding && !isEditorFocused && (
+        <TopBar
+          agentMode={agentMode}
+          status={status}
+          remainingTotalSeconds={remainingTotalSeconds}
+          remainingWorkSeconds={remainingWorkSeconds}
+          remainingBreakSeconds={remainingBreakSeconds}
+          progressPercent={progressPercent}
+          cycleCount={cycleCount}
+          localFolderName={localFolderName}
+          onConnectLocalFolder={handleConnectLocalFolder}
+          bridgeConnected={bridgeConnected}
+          onToggleBridge={handleToggleBridge}
+          showTerminal={showTerminal}
+          onToggleTerminal={() => setShowTerminal((v) => !v)}
+          showPanels={showPanels}
+          onTogglePanels={() => setShowPanels((v) => !v)}
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onPause={pauseSession}
+          onResume={resumeSession}
+          onStop={handleStopSession}
+        />
+      )}
 
       {/* Mobile Panel Switcher */}
-      <div className="lg:hidden flex border-b border-zinc-800 bg-[#0b0c12]">
+      {!isActiveCoding && !isEditorFocused && (
+        <div className="lg:hidden flex border-b border-zinc-800 bg-[#0b0c12]">
         {[
           { id: "explorer", label: "Files", icon: FolderTree },
           { id: "editor", label: "Editor", icon: Code2 },
@@ -726,18 +732,19 @@ export default function CodeBonaIDEPage() {
             </button>
           );
         })}
-      </div>
+        </div>
+      )}
 
       {/* Main IDE Workspace */}
       <main
         className={`flex-1 min-h-0 flex flex-col ${
-          !showPanels || isEditorFocused
+          isActiveCoding || !showPanels || isEditorFocused
             ? "lg:grid lg:grid-cols-1"
             : "lg:grid lg:grid-cols-[240px_1fr_360px]"
         }`}
       >
         {/* Left: File Explorer */}
-        {showPanels && !isEditorFocused && (
+        {!isActiveCoding && showPanels && !isEditorFocused && (
           <div
             className={`${
               mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
@@ -758,6 +765,7 @@ export default function CodeBonaIDEPage() {
         {/* Center: Code Editor + Resizable Bottom Terminal */}
         <div
           className={`${
+            isActiveCoding ||
             !showPanels ||
             isEditorFocused ||
             mobileTab === "editor" ||
@@ -768,24 +776,20 @@ export default function CodeBonaIDEPage() {
         >
           <div
             className={`${
-              showPanels && !isEditorFocused && mobileTab === "terminal"
+              !isActiveCoding && showPanels && !isEditorFocused && mobileTab === "terminal"
                 ? "hidden lg:block"
                 : "flex-1"
             } lg:flex-1 min-h-0`}
           >
             <CodeEditorPanel
-              filePath={activeFile?.path ?? selectedPath}
               language={activeFile?.language ?? "typescript"}
               content={activeFile?.content ?? ""}
               isAiEditing={aiEditingPath === selectedPath}
-              typingSpeed={typingSpeed}
-              onChangeTypingSpeed={setTypingSpeed}
-              onUploadFile={handleUploadFile}
               isFocused={isEditorFocused}
               onToggleFocus={() => setIsEditorFocused((v) => !v)}
             />
           </div>
-          {showTerminal && !isEditorFocused && (
+          {!isActiveCoding && showTerminal && !isEditorFocused && (
             <>
               <div
                 role="separator"
@@ -822,7 +826,7 @@ export default function CodeBonaIDEPage() {
         </div>
 
         {/* Right: AI Activity & Website Preview */}
-        {showPanels && !isEditorFocused && (
+        {!isActiveCoding && showPanels && !isEditorFocused && (
           <div
             className={`${
               mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
