@@ -48,6 +48,25 @@ const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+function detectLanguage(fileName: string): string {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "typescript",
+    js: "javascript",
+    jsx: "javascript",
+    py: "python",
+    html: "html",
+    css: "css",
+    json: "json",
+    md: "markdown",
+    yml: "yaml",
+    yaml: "yaml",
+    sh: "shell",
+  };
+  return map[ext] || "plaintext";
+}
+
 function nowTime(): string {
   return new Date().toLocaleTimeString([], {
     hour: "2-digit",
@@ -105,6 +124,11 @@ export default function CodeBonaIDEPage() {
   const [agentMode, setAgentMode] = useState<AgentMode>("demo");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
+  const [uploadJob, setUploadJob] = useState<{
+    filePath: string;
+    language: string;
+    content: string;
+  } | null>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [files, setFiles] = useState<FileNode[]>(INITIAL_FILES);
   const [selectedPath, setSelectedPath] = useState<string>(
@@ -251,6 +275,55 @@ export default function CodeBonaIDEPage() {
     appendActivity("Session stopped", "system");
     stopSession();
   };
+
+  const handleUploadFile = (fileName: string, content: string) => {
+    const filePath = `uploads/${fileName}`;
+    const language = detectLanguage(fileName);
+    setSelectedPath(filePath);
+    setFiles((prev) => upsertFileInTree(prev, filePath, "", language));
+    setUploadJob({ filePath, language, content });
+    appendTerminal(`$ codebona retype "${filePath}" (${content.length} chars)`, "command");
+    appendActivity(`Uploaded & retyping ${filePath}`, "create", "A-to-Z retype");
+  };
+
+  // Retype uploaded file from A to Z at realistic human typing speed
+  useEffect(() => {
+    if (!uploadJob) return;
+    let index = 0;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const tickUpload = () => {
+      if (cancelled) return;
+      const { chunkSize, delayMs } = computeTypingTick(
+        uploadJob.content,
+        index,
+        typingSpeedRef.current
+      );
+      const nextIndex = Math.min(uploadJob.content.length, index + chunkSize);
+      const partial = uploadJob.content.slice(0, nextIndex);
+
+      setAiEditingPath(uploadJob.filePath);
+      setFiles((prev) =>
+        upsertFileInTree(prev, uploadJob.filePath, partial, uploadJob.language)
+      );
+      index = nextIndex;
+
+      if (nextIndex >= uploadJob.content.length) {
+        setAiEditingPath(null);
+        setUploadJob(null);
+        appendTerminal(`✓ Finished retyping ${uploadJob.filePath}`, "success");
+        return;
+      }
+      timeoutId = setTimeout(tickUpload, delayMs);
+    };
+
+    timeoutId = setTimeout(tickUpload, 120);
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [uploadJob]);
 
   // Autonomous coding loop (runs only while status === "working")
   useEffect(() => {
@@ -560,6 +633,7 @@ export default function CodeBonaIDEPage() {
               isAiEditing={aiEditingPath === selectedPath}
               typingSpeed={typingSpeed}
               onChangeTypingSpeed={setTypingSpeed}
+              onUploadFile={handleUploadFile}
             />
           </div>
           <div

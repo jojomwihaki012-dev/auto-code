@@ -1,8 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useRef } from "react";
 import Editor from "@monaco-editor/react";
-import { FileCode2, Sparkles, Gauge } from "lucide-react";
+import { FileCode2, Sparkles, Gauge, Upload } from "lucide-react";
 import { TypingSpeed } from "@/types/agent";
 
 interface CodeEditorPanelProps {
@@ -12,6 +12,7 @@ interface CodeEditorPanelProps {
   isAiEditing: boolean;
   typingSpeed: TypingSpeed;
   onChangeTypingSpeed: (speed: TypingSpeed) => void;
+  onUploadFile: (fileName: string, content: string) => void;
 }
 
 export function CodeEditorPanel({
@@ -21,12 +22,22 @@ export function CodeEditorPanel({
   isAiEditing,
   typingSpeed,
   onChangeTypingSpeed,
+  onUploadFile,
 }: CodeEditorPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const speeds: { id: TypingSpeed; label: string }[] = [
     { id: "slow", label: "Slow" },
     { id: "normal", label: "Normal" },
     { id: "fast", label: "Fast" },
   ];
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    onUploadFile(file.name, text);
+    e.target.value = "";
+  };
 
   return (
     <section className="h-full flex flex-col bg-[#07070b] min-w-0">
@@ -44,7 +55,23 @@ export function CodeEditorPanel({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Upload a file and retype it from A to Z"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium bg-zinc-900 hover:bg-zinc-800 text-cyan-300 border border-zinc-800 hover:border-cyan-500/40 transition cursor-pointer"
+          >
+            <Upload className="h-3 w-3" />
+            <span className="hidden sm:inline">Upload &amp; Retype</span>
+          </button>
+
           <div
             className="hidden sm:flex items-center gap-1 bg-zinc-900/90 border border-zinc-800 rounded-md p-0.5"
             title="AI Typing Speed"
