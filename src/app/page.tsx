@@ -15,7 +15,7 @@ import {
   findFileByPath,
   upsertFileInTree,
 } from "@/lib/demoAgent";
-import { findLibrarySteps } from "@/lib/libraryAgent";
+import { findLibrarySteps, pickNextLibraryTask } from "@/lib/libraryAgent";
 import {
   LocalDirHandle,
   isLocalFolderSyncSupported,
@@ -582,6 +582,35 @@ export default function CodeBonaIDEPage() {
       const currentStep = steps[stepIndexRef.current];
 
       if (!currentStep) {
+        // Automatically select the next unused coding task while the coding timer is active
+        const nextAuto = pickNextLibraryTask();
+        const nextSteps = findLibrarySteps(nextAuto.taskDescription);
+
+        if (nextSteps.length > 0) {
+          const newSteps = nextSteps.map((m) => ({
+            id: `${m.id}-${Date.now()}`,
+            taskTitle: `${m.title} (${m.filePath})`,
+            action: "create" as const,
+            filePath: m.filePath,
+            language: m.language,
+            code: m.content,
+          }));
+          planRef.current.steps.push(...newSteps);
+          setTasks((prev) => [
+            ...prev,
+            ...newSteps.map((s) => ({
+              id: s.id,
+              title: s.taskTitle,
+              status: "pending" as const,
+              filePath: s.filePath,
+            })),
+          ]);
+          appendTerminal(`→ Auto-selected next task: ${nextAuto.title}`, "info");
+          appendActivity(`Auto-selected next task: ${nextAuto.title}`, "system");
+          timeoutId = setTimeout(tickDemo, 400);
+          return;
+        }
+
         setAiEditingPath(null);
         setCurrentTaskTitle("All tasks completed");
         appendTerminal("✓ All planned coding tasks completed.", "success");
