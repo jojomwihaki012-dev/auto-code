@@ -8,6 +8,55 @@ export interface LibraryRecipeStep {
   content: string;
 }
 
+export interface AutoSelectedTask {
+  id: string;
+  title: string;
+  filePath: string;
+  taskDescription: string;
+}
+
+const USED_TASKS_KEY = "codebona_used_tasks";
+
+export function pickNextLibraryTask(): AutoSelectedTask {
+  const recipes = libraryData.recipes;
+  let usedIds: string[] = [];
+
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(USED_TASKS_KEY);
+      if (raw) usedIds = JSON.parse(raw) as string[];
+    } catch {
+      usedIds = [];
+    }
+  }
+
+  let available = recipes.filter((r) => !usedIds.includes(r.id));
+  if (available.length === 0) {
+    usedIds = [];
+    available = recipes;
+  }
+
+  const chosen = available[Math.floor(Math.random() * available.length)];
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        USED_TASKS_KEY,
+        JSON.stringify([...usedIds, chosen.id])
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const primaryKeyword = chosen.keywords[0] ?? chosen.title.toLowerCase();
+  return {
+    id: chosen.id,
+    title: chosen.title,
+    filePath: chosen.filePath,
+    taskDescription: `Build and implement ${chosen.title} (${primaryKeyword}) in ${chosen.filePath} with clean structure, responsive styling, and full functionality.`,
+  };
+}
+
 export function findLibrarySteps(taskDescription: string): LibraryRecipeStep[] {
   const query = taskDescription.trim().toLowerCase();
   if (!query) return [];
