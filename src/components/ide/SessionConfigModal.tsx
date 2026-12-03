@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X, Sparkles, Clock, Coffee, AlertCircle } from "lucide-react";
 import { AgentMode, SessionConfig } from "@/types/agent";
 import {
@@ -48,6 +48,12 @@ export function SessionConfigModal({
     initialConfig.restIntervalMinutes
   );
 
+  useEffect(() => {
+    if (isOpen) {
+      setTask(initialConfig.task);
+    }
+  }, [isOpen, initialConfig.task]);
+
   if (!isOpen) return null;
 
   const formatHoursMinutes = (mins: number) => {
@@ -58,13 +64,13 @@ export function SessionConfigModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    onClose();
     onStart({
       task: task.trim() || initialConfig.task,
       totalDurationMinutes: totalMinutes,
       workIntervalMinutes: workMinutes,
       restIntervalMinutes: restMinutes,
     });
-    onClose();
   };
 
   return (
@@ -119,9 +125,20 @@ export function SessionConfigModal({
 
           {/* Task Input */}
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400 mb-2">
-              Coding Task
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
+                Coding Task
+              </label>
+              {task && (
+                <button
+                  type="button"
+                  onClick={() => setTask("")}
+                  className="text-[11px] text-zinc-400 hover:text-cyan-300 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
             <textarea
               rows={3}
               value={task}
