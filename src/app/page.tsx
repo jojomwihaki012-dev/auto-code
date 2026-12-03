@@ -195,9 +195,7 @@ export default function CodeBonaIDEPage() {
     fetch("/api/auth/me")
       .then((res) => res.json())
       .then((data) => {
-        if (!data.authenticated) {
-          router.push("/login");
-        } else {
+        if (data.authenticated) {
           setUserEmail(data.user?.email ?? null);
           setUserRole(data.user?.role ?? null);
           if (
@@ -303,10 +301,6 @@ export default function CodeBonaIDEPage() {
 
   const handleStartSession = async (nextConfig: SessionConfig) => {
     const trialRes = await fetch("/api/trial/start", { method: "POST" });
-    if (trialRes.status === 401) {
-      router.push("/login");
-      return;
-    }
     if (trialRes.status === 403) {
       router.push("/pricing");
       return;
