@@ -462,7 +462,23 @@ export default function CodeBonaIDEPage() {
     };
   }, [uploadJob]);
 
-  // Autonomous coding loop (runs only while status === "working")
+  // Log exact completion message when session timer reaches 0
+  useEffect(() => {
+    if (status === "completed") {
+      setAiEditingPath(null);
+      setCurrentTaskTitle(
+        "Coding session completed. Your selected coding time has ended."
+      );
+      appendTerminal(
+        "✓ Coding session completed. Your selected coding time has ended.",
+        "success"
+      );
+      appendActivity(
+        "Coding session completed. Your selected coding time has ended.",
+        "system"
+      );
+    }
+  }, [status]);
   useEffect(() => {
     if (status !== "working") {
       setAiEditingPath(null);
