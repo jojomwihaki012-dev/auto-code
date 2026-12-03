@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
-import { X, Sparkles, Clock, Coffee, AlertCircle } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { X, Sparkles, Clock, Coffee, AlertCircle, RefreshCw } from "lucide-react";
 import { AgentMode, SessionConfig } from "@/types/agent";
 import {
   MIN_SESSION_MINUTES,
   MAX_SESSION_MINUTES,
 } from "@/hooks/useCodingSession";
+import { pickNextLibraryTask } from "@/lib/libraryAgent";
 
 interface SessionConfigModalProps {
   isOpen: boolean;
@@ -47,6 +48,19 @@ export function SessionConfigModal({
   const [restMinutes, setRestMinutes] = useState(
     initialConfig.restIntervalMinutes
   );
+  const [selectedProjectTitle, setSelectedProjectTitle] = useState<string>("");
+
+  const selectNewAutoTask = () => {
+    const picked = pickNextLibraryTask();
+    setTask(picked.taskDescription);
+    setSelectedProjectTitle(picked.title);
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      selectNewAutoTask();
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -58,13 +72,13 @@ export function SessionConfigModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    onClose();
     onStart({
       task: task.trim() || initialConfig.task,
       totalDurationMinutes: totalMinutes,
       workIntervalMinutes: workMinutes,
       restIntervalMinutes: restMinutes,
     });
-    onClose();
   };
 
   return (
@@ -119,9 +133,26 @@ export function SessionConfigModal({
 
           {/* Task Input */}
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400 mb-2">
-              Coding Task
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2">
+                <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
+                  Coding Task
+                </label>
+                {selectedProjectTitle && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    Auto-selected: {selectedProjectTitle}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={selectNewAutoTask}
+                className="inline-flex items-center gap-1 text-[11px] text-purple-300 hover:text-cyan-300 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Choose Another Task
+              </button>
+            </div>
             <textarea
               rows={3}
               value={task}

@@ -14,6 +14,13 @@ import {
   Download,
   FolderSync,
   Plug,
+  Terminal as TerminalIcon,
+  PanelLeft,
+  UserCircle2,
+  LogOut,
+  CreditCard,
+  Shield,
+  FolderKanban,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -30,6 +37,14 @@ interface TopBarProps {
   onConnectLocalFolder: () => void;
   bridgeConnected: boolean;
   onToggleBridge: () => void;
+  showTerminal: boolean;
+  onToggleTerminal: () => void;
+  showPanels: boolean;
+  onTogglePanels: () => void;
+  userEmail?: string | null;
+  userRole?: string | null;
+  saveStatus?: "idle" | "saving" | "saved";
+  onLogout?: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -79,12 +94,21 @@ export function TopBar({
   onConnectLocalFolder,
   bridgeConnected,
   onToggleBridge,
+  showTerminal,
+  onToggleTerminal,
+  showPanels,
+  onTogglePanels,
+  userEmail,
+  userRole,
+  saveStatus,
+  onLogout,
   onOpenConfig,
   onPause,
   onResume,
   onStop,
 }: TopBarProps) {
   const meta = STATUS_META[status];
+  const [accountOpen, setAccountOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<{
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -127,6 +151,92 @@ export function TopBar({
       setInstallPrompt(null);
     }
   };
+
+  const isActiveCoding =
+    status === "working" || status === "break" || status === "paused";
+
+  if (isActiveCoding) {
+    return (
+      <header className="h-9 border-b border-zinc-800/80 bg-[#07070b] px-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className={`h-2 w-2 rounded-full shrink-0 ${meta.dotClass}`} />
+          <span className="text-xs font-medium text-zinc-200 truncate">
+            {meta.label}
+          </span>
+          <span className="text-xs font-mono text-zinc-400">
+            {formatDuration(remainingTotalSeconds)}
+          </span>
+          {status === "break" && (
+            <span className="text-xs font-mono text-purple-300">
+              Break {formatDuration(remainingBreakSeconds)}
+            </span>
+          )}
+          <div className="hidden sm:block w-24 h-1 rounded-full bg-zinc-900 overflow-hidden">
+            <div
+              className="h-full bg-cyan-400 transition-all duration-500"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onTogglePanels}
+            title={showPanels ? "Hide Side Panels" : "Show Side Panels"}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] transition cursor-pointer ${
+              showPanels
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <PanelLeft className="h-3 w-3" />
+            <span className="hidden sm:inline">Panels</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTerminal}
+            title={showTerminal ? "Hide Terminal" : "Show Terminal"}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] transition cursor-pointer ${
+              showTerminal
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <TerminalIcon className="h-3 w-3" />
+            <span className="hidden sm:inline">Terminal</span>
+          </button>
+
+          {status === "paused" ? (
+            <button
+              type="button"
+              onClick={onResume}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-cyan-600 hover:bg-cyan-500 text-white transition cursor-pointer"
+            >
+              <Play className="h-3 w-3" /> Resume
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onPause}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition cursor-pointer"
+            >
+              <Pause className="h-3 w-3" /> Pause
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onStop}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium text-rose-300 hover:bg-rose-500/15 transition cursor-pointer"
+          >
+            <Square className="h-3 w-3" /> Stop
+          </button>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="border-b border-zinc-800/90 bg-[#0b0c12] px-3 sm:px-5 py-2.5 flex flex-col gap-2">
@@ -174,9 +284,6 @@ export function TopBar({
           >
             <span className={`h-2 w-2 rounded-full ${meta.dotClass}`} />
             <span>{meta.label}</span>
-            {status === "working" && (
-              <span className="text-zinc-400">· Cycle {cycleCount}</span>
-            )}
           </div>
         </div>
 
@@ -191,25 +298,14 @@ export function TopBar({
             </span>
           </div>
 
-          {status === "break" ? (
-            <div className="flex flex-col items-end sm:items-center px-2.5 py-1 rounded-lg bg-purple-500/10 border border-purple-500/30">
-              <span className="text-[10px] uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                <Coffee className="h-3 w-3" /> Break
-              </span>
-              <span className="font-mono font-semibold text-purple-200">
-                {formatDuration(remainingBreakSeconds)}
-              </span>
-            </div>
-          ) : (
-            <div className="hidden md:flex flex-col items-center">
-              <span className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Next Break
-              </span>
-              <span className="font-mono text-zinc-300">
-                {formatDuration(remainingWorkSeconds)}
-              </span>
-            </div>
-          )}
+          <div className="hidden md:flex flex-col items-center">
+            <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+              Next Break
+            </span>
+            <span className="font-mono text-zinc-300">
+              {formatDuration(remainingWorkSeconds)}
+            </span>
+          </div>
         </div>
 
         {/* Controls */}
@@ -253,6 +349,108 @@ export function TopBar({
               {bridgeConnected ? "Bridge On" : "VS Code Bridge"}
             </span>
           </button>
+
+          {saveStatus === "saving" && (
+            <span className="text-[11px] font-mono text-zinc-400">
+              Saving...
+            </span>
+          )}
+          {saveStatus === "saved" && (
+            <span className="text-[11px] font-mono text-emerald-400">
+              Saved
+            </span>
+          )}
+
+          {userEmail && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAccountOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition cursor-pointer"
+              >
+                <UserCircle2 className="h-3.5 w-3.5 text-purple-400" />
+                <span className="hidden lg:inline max-w-[120px] truncate">
+                  {userEmail}
+                </span>
+              </button>
+
+              {accountOpen && (
+                <div className="absolute right-0 mt-2 w-52 rounded-xl border border-zinc-800 bg-[#0f1017] shadow-2xl py-1.5 z-50 text-xs">
+                  <div className="px-3 py-2 border-b border-zinc-800">
+                    <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                      My Account
+                    </p>
+                    <p className="text-zinc-200 font-medium truncate">
+                      {userEmail}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAccountOpen(false)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60 text-left cursor-pointer"
+                  >
+                    <FolderKanban className="h-3.5 w-3.5 text-cyan-400" />
+                    My Projects
+                  </button>
+                  <a
+                    href="/api/agent/export"
+                    download="codebona-project.zip"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-400" />
+                    Download Project (.zip)
+                  </a>
+                  <a
+                    href="/pricing"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    <CreditCard className="h-3.5 w-3.5 text-purple-400" />
+                    Subscription
+                  </a>
+                  <a
+                    href="/guide"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    How to Use
+                  </a>
+                  <a
+                    href="/security"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60"
+                  >
+                    Security &amp; Privacy
+                  </a>
+                  <a
+                    href="https://wa.me/254701265762?text=Hello%20CodeBona%20AI%20Customer%20Support.%20I%20need%20help%20with%20my%20account."
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-emerald-300 hover:bg-emerald-500/10"
+                  >
+                    WhatsApp Support
+                  </a>
+                  {userRole === "admin" && (
+                    <a
+                      href="/admin"
+                      className="w-full flex items-center gap-2 px-3 py-2 text-amber-300 hover:bg-zinc-800/60"
+                    >
+                      <Shield className="h-3.5 w-3.5" />
+                      Admin Dashboard
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onLogout?.();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-rose-300 hover:bg-rose-500/10 border-t border-zinc-800 mt-1 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Log Out
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {installPrompt && !isInstalled && (
             <button

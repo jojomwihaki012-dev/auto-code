@@ -116,14 +116,21 @@ export function useCodingSession(initialConfig?: Partial<SessionConfig>) {
     setCycleCount(1);
   }, [config]);
 
-  // Main 1-second tick loop
+  // Main timestamp-based tick loop (prevents drift when tab is backgrounded)
+  const lastTickRef = useRef<number>(0);
+
   useEffect(() => {
     if (status !== "working" && status !== "break") return;
+    lastTickRef.current = Date.now();
 
     const timer = setInterval(() => {
+      const now = Date.now();
+      const deltaSec = Math.max(1, Math.floor((now - lastTickRef.current) / 1000));
+      lastTickRef.current = now;
+
       if (status === "working") {
         setRemainingTotalSeconds((prevTotal) => {
-          const nextTotal = prevTotal - 1;
+          const nextTotal = Math.max(0, prevTotal - deltaSec);
           if (nextTotal <= 0) {
             setStatus("completed");
             return 0;
@@ -132,9 +139,8 @@ export function useCodingSession(initialConfig?: Partial<SessionConfig>) {
         });
 
         setRemainingWorkSeconds((prevWork) => {
-          const nextWork = prevWork - 1;
+          const nextWork = prevWork - deltaSec;
           if (nextWork <= 0) {
-            // Transition automatically to break
             setRemainingBreakSeconds(config.restIntervalMinutes * 60);
             setStatus("break");
             return config.workIntervalMinutes * 60;
@@ -143,9 +149,8 @@ export function useCodingSession(initialConfig?: Partial<SessionConfig>) {
         });
       } else if (status === "break") {
         setRemainingBreakSeconds((prevBreak) => {
-          const nextBreak = prevBreak - 1;
+          const nextBreak = prevBreak - deltaSec;
           if (nextBreak <= 0) {
-            // Automatically resume coding after break
             setCycleCount((c) => c + 1);
             setRemainingWorkSeconds(config.workIntervalMinutes * 60);
             setStatus("working");

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   FolderTree,
   Code2,
@@ -14,7 +15,7 @@ import {
   findFileByPath,
   upsertFileInTree,
 } from "@/lib/demoAgent";
-import { findLibrarySteps } from "@/lib/libraryAgent";
+import { findLibrarySteps, pickNextLibraryTask } from "@/lib/libraryAgent";
 import {
   LocalDirHandle,
   isLocalFolderSyncSupported,
@@ -37,6 +38,7 @@ import { FileExplorer } from "@/components/ide/FileExplorer";
 import { CodeEditorPanel } from "@/components/ide/CodeEditorPanel";
 import { RightPanel } from "@/components/ide/RightPanel";
 import { TerminalPanel } from "@/components/ide/TerminalPanel";
+import { FullScreenCodingMode } from "@/components/ide/FullScreenCodingMode";
 
 const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
 <html>
@@ -115,6 +117,7 @@ function computeTypingTick(
 }
 
 export default function CodeBonaIDEPage() {
+  const router = useRouter();
   const {
     status,
     config,
@@ -132,6 +135,16 @@ export default function CodeBonaIDEPage() {
   const [agentMode, setAgentMode] = useState<AgentMode>("demo");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
+  const [isEditorFocused, setIsEditorFocused] = useState(false);
+  const [showTerminal, setShowTerminal] = useState(true);
+  const [terminalHeight, setTerminalHeight] = useState(140);
+  const [showPanels, setShowPanels] = useState(true);
+  const [isCodingModeOpen, setIsCodingModeOpen] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
+    "idle"
+  );
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState(false);
@@ -153,7 +166,7 @@ export default function CodeBonaIDEPage() {
   const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
     {
       id: "init-1",
-      text: "CodeBona AI Workspace initialized (DEMO MODE).",
+      text: "CodeBona AI Workspace initialized.",
       type: "info",
       timestamp: "--:--:--",
     },
@@ -177,8 +190,24 @@ export default function CodeBonaIDEPage() {
   const typingSpeedRef = useRef<TypingSpeed>(typingSpeed);
   typingSpeedRef.current = typingSpeed;
 
-  // Check server-side AI agent availability
+  // Check server-side AI agent availability & auth session
   useEffect(() => {
+    fetch("/api/auth/me")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.authenticated) {
+          setUserEmail(data.user?.email ?? null);
+          setUserRole(data.user?.role ?? null);
+          if (
+            data.user?.accessStatus === "expired" ||
+            data.user?.accessStatus === "suspended"
+          ) {
+            router.push("/pricing");
+          }
+        }
+      })
+      .catch(() => {});
+
     fetch("/api/agent/status")
       .then((res) => res.json())
       .then((data) => {
@@ -218,6 +247,7 @@ export default function CodeBonaIDEPage() {
   useEffect(() => {
     if (status === "idle") return;
     const timer = setTimeout(() => {
+      setSaveStatus("saving");
       fetch("/api/agent/workspace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -228,7 +258,11 @@ export default function CodeBonaIDEPage() {
           activities: activities.slice(0, 30),
           previewHtml,
         }),
-      }).catch(() => {});
+      })
+        .then((r) => {
+          if (r.ok) setSaveStatus("saved");
+        })
+        .catch(() => {});
     }, 1200);
     return () => clearTimeout(timer);
   }, [status, config.task, files, tasks, activities, previewHtml]);
@@ -265,7 +299,13 @@ export default function CodeBonaIDEPage() {
     ]);
   };
 
-  const handleStartSession = (nextConfig: SessionConfig) => {
+  const handleStartSession = async (nextConfig: SessionConfig) => {
+    const trialRes = await fetch("/api/trial/start", { method: "POST" });
+    if (trialRes.status === 403) {
+      router.push("/pricing");
+      return;
+    }
+
     const libraryMatches = findLibrarySteps(nextConfig.task);
     const newPlan =
       libraryMatches.length > 0
@@ -314,6 +354,9 @@ export default function CodeBonaIDEPage() {
       );
     }
 
+    setShowPanels(false);
+    setShowTerminal(true);
+    setIsCodingModeOpen(true);
     startSession(nextConfig);
   };
 
@@ -364,6 +407,7 @@ export default function CodeBonaIDEPage() {
 
   const handleStopSession = () => {
     setAiEditingPath(null);
+    setShowPanels(true);
     appendTerminal("Session stopped by user.", "stderr");
     appendActivity("Session stopped", "system");
     stopSession();
@@ -418,7 +462,23 @@ export default function CodeBonaIDEPage() {
     };
   }, [uploadJob]);
 
-  // Autonomous coding loop (runs only while status === "working")
+  // Log exact completion message when session timer reaches 0
+  useEffect(() => {
+    if (status === "completed") {
+      setAiEditingPath(null);
+      setCurrentTaskTitle(
+        "Coding session completed. Your selected coding time has ended."
+      );
+      appendTerminal(
+        "✓ Coding session completed. Your selected coding time has ended.",
+        "success"
+      );
+      appendActivity(
+        "Coding session completed. Your selected coding time has ended.",
+        "system"
+      );
+    }
+  }, [status]);
   useEffect(() => {
     if (status !== "working") {
       setAiEditingPath(null);
@@ -538,12 +598,39 @@ export default function CodeBonaIDEPage() {
       const currentStep = steps[stepIndexRef.current];
 
       if (!currentStep) {
-        // Loop back to continuous optimization pass
-        stepIndexRef.current = 0;
-        charIndexRef.current = 0;
-        appendTerminal("$ codebona optimize --pass next", "command");
-        appendActivity("Starting next optimization & refinement pass", "system");
-        timeoutId = setTimeout(tickDemo, 600);
+        // Automatically select the next unused coding task while the coding timer is active
+        const nextAuto = pickNextLibraryTask();
+        const nextSteps = findLibrarySteps(nextAuto.taskDescription);
+
+        if (nextSteps.length > 0) {
+          const newSteps = nextSteps.map((m) => ({
+            id: `${m.id}-${Date.now()}`,
+            taskTitle: `${m.title} (${m.filePath})`,
+            action: "create" as const,
+            filePath: m.filePath,
+            language: m.language,
+            code: m.content,
+          }));
+          planRef.current.steps.push(...newSteps);
+          setTasks((prev) => [
+            ...prev,
+            ...newSteps.map((s) => ({
+              id: s.id,
+              title: s.taskTitle,
+              status: "pending" as const,
+              filePath: s.filePath,
+            })),
+          ]);
+          appendTerminal(`→ Auto-selected next task: ${nextAuto.title}`, "info");
+          appendActivity(`Auto-selected next task: ${nextAuto.title}`, "system");
+          timeoutId = setTimeout(tickDemo, 400);
+          return;
+        }
+
+        setAiEditingPath(null);
+        setCurrentTaskTitle("All tasks completed");
+        appendTerminal("✓ All planned coding tasks completed.", "success");
+        appendActivity("Completed all planned coding tasks", "system");
         return;
       }
 
@@ -679,7 +766,18 @@ export default function CodeBonaIDEPage() {
         onConnectLocalFolder={handleConnectLocalFolder}
         bridgeConnected={bridgeConnected}
         onToggleBridge={handleToggleBridge}
-        onOpenConfig={() => setIsConfigOpen(true)}
+        showTerminal={showTerminal}
+        onToggleTerminal={() => setShowTerminal((v) => !v)}
+          showPanels={showPanels}
+          onTogglePanels={() => setShowPanels((v) => !v)}
+          userEmail={userEmail}
+          userRole={userRole}
+          saveStatus={saveStatus}
+          onLogout={async () => {
+            await fetch("/api/auth/logout", { method: "POST" });
+            router.push("/login");
+          }}
+          onOpenConfig={() => setIsConfigOpen(true)}
         onPause={pauseSession}
         onResume={resumeSession}
         onStop={handleStopSession}
@@ -718,35 +816,48 @@ export default function CodeBonaIDEPage() {
       </div>
 
       {/* Main IDE Workspace */}
-      <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[240px_1fr_360px]">
+      <main
+        className={`flex-1 min-h-0 flex flex-col ${
+          !showPanels || isEditorFocused
+            ? "lg:grid lg:grid-cols-1"
+            : "lg:grid lg:grid-cols-[240px_1fr_360px]"
+        }`}
+      >
         {/* Left: File Explorer */}
-        <div
-          className={`${
-            mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
-          } lg:block lg:min-h-0`}
-        >
-          <FileExplorer
-            files={files}
-            selectedPath={selectedPath}
-            aiEditingPath={aiEditingPath}
-            onSelectFile={(path) => {
-              setSelectedPath(path);
-              setMobileTab("editor");
-            }}
-          />
-        </div>
+        {showPanels && !isEditorFocused && (
+          <div
+            className={`${
+              mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
+            } lg:block lg:min-h-0`}
+          >
+            <FileExplorer
+              files={files}
+              selectedPath={selectedPath}
+              aiEditingPath={aiEditingPath}
+              onSelectFile={(path) => {
+                setSelectedPath(path);
+                setMobileTab("editor");
+              }}
+            />
+          </div>
+        )}
 
-        {/* Center: Code Editor + Bottom Terminal */}
+        {/* Center: Code Editor + Resizable Bottom Terminal */}
         <div
           className={`${
-            mobileTab === "editor" || mobileTab === "terminal"
+            !showPanels ||
+            isEditorFocused ||
+            mobileTab === "editor" ||
+            mobileTab === "terminal"
               ? "flex-1 min-h-0 flex flex-col"
               : "hidden"
           } lg:flex lg:flex-col lg:min-h-0`}
         >
           <div
             className={`${
-              mobileTab === "terminal" ? "hidden lg:block" : "flex-1"
+              showPanels && !isEditorFocused && mobileTab === "terminal"
+                ? "hidden lg:block"
+                : "flex-1"
             } lg:flex-1 min-h-0`}
           >
             <CodeEditorPanel
@@ -757,33 +868,63 @@ export default function CodeBonaIDEPage() {
               typingSpeed={typingSpeed}
               onChangeTypingSpeed={setTypingSpeed}
               onUploadFile={handleUploadFile}
+              isFocused={isEditorFocused}
+              onToggleFocus={() => setIsEditorFocused((v) => !v)}
             />
           </div>
-          <div
-            className={`${
-              mobileTab === "terminal"
-                ? "flex-1 min-h-0"
-                : "hidden lg:block lg:h-48"
-            }`}
-          >
-            <TerminalPanel lines={terminalLines} />
-          </div>
+          {showTerminal && !isEditorFocused && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                title="Drag to resize terminal"
+                onMouseDown={(e) => {
+                  const startY = e.clientY;
+                  const startHeight = terminalHeight;
+                  const onMove = (ev: MouseEvent) => {
+                    const delta = startY - ev.clientY;
+                    setTerminalHeight(
+                      Math.min(420, Math.max(80, startHeight + delta))
+                    );
+                  };
+                  const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                  };
+                  window.addEventListener("mousemove", onMove);
+                  window.addEventListener("mouseup", onUp);
+                }}
+                className="hidden lg:block h-1 bg-zinc-900 hover:bg-cyan-500/50 cursor-row-resize transition-colors"
+              />
+              <div
+                style={{ height: `${terminalHeight}px` }}
+                className={`${
+                  mobileTab === "terminal" ? "flex-1 min-h-0" : "hidden lg:block"
+                } shrink-0`}
+              >
+                <TerminalPanel lines={terminalLines} />
+              </div>
+            </>
+          )}
         </div>
 
         {/* Right: AI Activity & Website Preview */}
-        <div
-          className={`${
-            mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
-          } lg:block lg:min-h-0`}
-        >
-          <RightPanel
-            status={status}
-            currentTaskTitle={currentTaskTitle}
-            tasks={tasks}
-            activities={activities}
-            previewHtml={previewHtml}
-          />
-        </div>
+        {showPanels && !isEditorFocused && (
+          <div
+            className={`${
+              mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
+            } lg:block lg:min-h-0`}
+          >
+            <RightPanel
+              agentMode={agentMode}
+              status={status}
+              currentTaskTitle={currentTaskTitle}
+              tasks={tasks}
+              activities={activities}
+              previewHtml={previewHtml}
+            />
+          </div>
+        )}
       </main>
 
       <SessionConfigModal
@@ -794,6 +935,23 @@ export default function CodeBonaIDEPage() {
         isRunning={status === "working" || status === "break" || status === "paused"}
         onClose={() => setIsConfigOpen(false)}
         onStart={handleStartSession}
+      />
+
+      <FullScreenCodingMode
+        isOpen={isCodingModeOpen}
+        language={activeFile?.language ?? "typescript"}
+        content={activeFile?.content ?? ""}
+        isAiEditing={aiEditingPath === selectedPath}
+        stage={
+          status === "break"
+            ? "Taking a break"
+            : status === "paused"
+            ? "Paused"
+            : aiEditingPath
+            ? "Coding"
+            : "Continuing"
+        }
+        onExit={() => setIsCodingModeOpen(false)}
       />
     </div>
   );
