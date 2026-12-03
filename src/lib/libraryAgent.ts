@@ -30,10 +30,15 @@ export function pickNextLibraryTask(): AutoSelectedTask {
     }
   }
 
-  let available = recipes.filter((r) => !usedIds.includes(r.id));
+  const codeRecipes = recipes.filter(
+    (r) => r.id !== "readme-documentation" && r.id !== "accessibility-review"
+  );
+  const pool = codeRecipes.length > 0 ? codeRecipes : recipes;
+
+  let available = pool.filter((r) => !usedIds.includes(r.id));
   if (available.length === 0) {
     usedIds = [];
-    available = recipes;
+    available = pool;
   }
 
   const chosen = available[Math.floor(Math.random() * available.length)];
