@@ -23,8 +23,30 @@ export function FullScreenCodingMode({
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const [detectedInput, setDetectedInput] = useState<string | null>(null);
 
-  const handleEditorMount: OnMount = (editor) => {
+  const handleEditorMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
+    monaco.editor.defineTheme("monokai-pure", {
+      base: "vs-dark",
+      inherit: true,
+      rules: [
+        { token: "tag", foreground: "f92672" },
+        { token: "attribute.name", foreground: "a6e22e" },
+        { token: "attribute.value", foreground: "e6db74" },
+        { token: "string", foreground: "e6db74" },
+        { token: "keyword", foreground: "f92672" },
+        { token: "type", foreground: "66d9ef" },
+        { token: "identifier", foreground: "f8f8f2" },
+        { token: "comment", foreground: "75715e" },
+        { token: "number", foreground: "ae81ff" },
+      ],
+      colors: {
+        "editor.background": "#0d0d0d",
+        "editor.foreground": "#f8f8f2",
+        "editorIndentGuide.background1": "#222222",
+        "editorIndentGuide.activeBackground1": "#3a3a3a",
+      },
+    });
+    monaco.editor.setTheme("monokai-pure");
     editor.focus();
   };
 
@@ -90,52 +112,47 @@ export function FullScreenCodingMode({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 h-dvh w-screen flex flex-col bg-[#1e1e1e] overflow-hidden m-0 p-0">
-      {stage && (
-        <div className="fixed bottom-2.5 right-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-cyan-300 border border-zinc-800/80 pointer-events-none">
-          Stage: {stage}
-        </div>
-      )}
+    <div className="fixed inset-0 z-50 h-dvh w-screen flex flex-col bg-[#0d0d0d] overflow-hidden m-0 p-0">
       <button
         type="button"
         onClick={onExit}
         title="Exit Coding Mode (Esc)"
-        className="fixed top-2 right-3 z-50 px-2 py-1 rounded text-[11px] font-mono bg-zinc-900/70 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-zinc-800/80 transition cursor-pointer"
+        className="fixed top-2 right-3 z-50 px-2 py-1 rounded text-[11px] font-mono bg-zinc-900/40 hover:bg-zinc-800 text-zinc-500 hover:text-zinc-100 border border-zinc-800/40 transition cursor-pointer"
       >
         Esc
       </button>
-      <div className="flex-1 min-h-0 w-full flex items-center justify-center px-6 py-8">
-        <div className="w-full max-w-4xl h-full">
-          <Editor
-            height="100%"
-            width="100%"
-            language={language}
-            value={content}
-            theme="vs-dark"
-            onMount={handleEditorMount}
-            options={{
-              readOnly: false,
-              minimap: { enabled: false },
-              fontSize: 15,
-              lineNumbers: "off",
-              glyphMargin: false,
-              folding: false,
-              lineDecorationsWidth: 0,
-              lineNumbersMinChars: 0,
-              scrollBeyondLastLine: false,
-              automaticLayout: true,
-              padding: { top: 24, bottom: 24 },
-              fontFamily: "var(--font-geist-mono), monospace",
-              renderLineHighlight: "none",
-              overviewRulerLanes: 0,
-              hideCursorInOverviewRuler: true,
-              cursorBlinking: "blink",
-              cursorStyle: "line",
-              smoothScrolling: true,
-              tabSize: 2,
-            }}
-          />
-        </div>
+      <div className="flex-1 min-h-0 w-full h-full">
+        <Editor
+          height="100%"
+          width="100%"
+          language={language}
+          value={content}
+          theme="monokai-pure"
+          onMount={handleEditorMount}
+          options={{
+            readOnly: false,
+            minimap: { enabled: false },
+            fontSize: 16,
+            lineHeight: 24,
+            lineNumbers: "off",
+            glyphMargin: false,
+            folding: false,
+            lineDecorationsWidth: 0,
+            lineNumbersMinChars: 0,
+            scrollBeyondLastLine: false,
+            automaticLayout: true,
+            padding: { top: 16, bottom: 16 },
+            fontFamily: "var(--font-geist-mono), monospace",
+            renderLineHighlight: "none",
+            overviewRulerLanes: 0,
+            hideCursorInOverviewRuler: true,
+            guides: { indentation: true },
+            cursorBlinking: "blink",
+            cursorStyle: "line",
+            smoothScrolling: true,
+            tabSize: 2,
+          }}
+        />
       </div>
     </div>
   );
