@@ -9,6 +9,30 @@ export type AgentMode = "demo" | "library" | "live";
 
 export type TypingSpeed = "slow" | "normal" | "fast";
 
+/** How much code a session types per task.
+ * "short" — the original short recipe, for a quick look.
+ * "long" (default) — the full expanded file: several hundred lines,
+ * several thousand characters, typed key by key.
+ * "full" — Long, plus the task's supporting files (types, data,
+ * tests) typed after the primary file. */
+export type CodingLength = "short" | "long" | "full";
+
+/** Whether the human-typing indicators are shown in the code area.
+ * "invisible" (default): the code still types key by key underneath,
+ * but no "Human typing" pill, live WPM / current-key, or typing
+ * keyboard steps are shown. "visible" restores all of them. */
+export type TypingDisplay = "invisible" | "visible";
+
+/** How keystrokes reach the editor. "monaco" (default) sends them
+ *  through the editor itself — most reliable in this app.
+ *  "synthetic" dispatches real DOM KeyboardEvents to the editor
+ *  element (keydown / keypress / keyup, correct key/code/modifiers,
+ *  but isTrusted: false — they cannot leave the page or type into
+ *  other apps). "memory" records them in memory only, for tests or
+ *  when no editor is mounted. There is deliberately no "hid" value:
+ *  a web page cannot be a HID device (see src/lib/hidKeyboard.ts). */
+export type KeyboardDriverId = "monaco" | "synthetic" | "memory";
+
 export interface SessionConfig {
   task: string;
   /** Total coding duration in minutes (min 90, max 600, default 120) */
@@ -17,6 +41,25 @@ export interface SessionConfig {
   workIntervalMinutes: number;
   /** Rest interval in minutes (default 3; 2, 3, 5 or custom) */
   restIntervalMinutes: number;
+  /** How much code to type per task (default "long" when absent). */
+  codingLength?: CodingLength;
+  /** Show only code while a session is coding (default true):
+      no panels, headers, labels or status bar — just the code
+      itself filling the screen. Esc exits back to the normal
+      workspace; the session keeps typing. */
+  codeOnlyMode?: boolean;
+  /** Keep the coding activity alive while a session runs
+      (default true): a heartbeat every 30s, the Screen Wake
+      Lock, and a resume state so a reload / tab close / network
+      drop picks up exactly where typing stopped. Turning it off
+      stops the heartbeat and the wake lock; the auto-save and
+      the resume state are still written, so nothing is lost. */
+  keepAliveEnabled?: boolean;
+  /** How keystrokes reach the editor (default "monaco").
+      See KeyboardDriverId: "synthetic" dispatches real DOM
+      keyboard events (isTrusted: false); "memory" is in-memory
+      only. Applies when a session starts. */
+  keyboardDriver?: KeyboardDriverId;
 }
 
 export interface FileNode {
@@ -48,7 +91,7 @@ export interface ActivityEvent {
   id: string;
   message: string;
   detail?: string;
-  type: "create" | "edit" | "command" | "test" | "system";
+  type: "create" | "edit" | "command" | "test" | "system" | "keyboard";
   timestamp: string;
 }
 

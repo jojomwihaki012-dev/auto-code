@@ -70,4 +70,29 @@ export class VSCodeBridgeClient {
       this.ws.send(JSON.stringify({ type: "setSpeed", wpm }));
     }
   }
+
+  /**
+   * Share the Human Mode settings with the VS Code extension so the
+   * extension types at the same speed / typo rate as the web editor.
+   * `enabled: false` tells the extension to apply text instantly.
+   * `typingDisplay` is shared too so the extension stays in sync;
+   * it has no visible typing pill of its own to hide or show.
+   */
+  sendHumanSettings(settings: {
+    enabled: boolean;
+    wpm: number;
+    typoRate: number;
+    typingDisplay?: "invisible" | "visible";
+  }) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "humanSettings", ...settings }));
+    }
+  }
+
+  /** Send a single user-like key action (save / undo / find / enter). */
+  sendKey(key: "save" | "undo" | "find" | "enter") {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "key", key }));
+    }
+  }
 }
