@@ -104,30 +104,38 @@ export function FullScreenCodingMode({
       >
         Esc
       </button>
-      <div className="flex-1 min-h-0 w-full">
-        <Editor
-          height="100%"
-          width="100%"
-          language={language}
-          value={content}
-          theme="vs-dark"
-          onMount={handleEditorMount}
-          options={{
-            readOnly: false,
-            minimap: { enabled: false },
-            fontSize: 14,
-            lineNumbers: "on",
-            scrollBeyondLastLine: false,
-            automaticLayout: true,
-            padding: { top: 0, bottom: 0 },
-            fontFamily: "var(--font-geist-mono), monospace",
-            renderLineHighlight: "all",
-            cursorBlinking: "blink",
-            cursorStyle: "line",
-            smoothScrolling: true,
-            tabSize: 2,
-          }}
-        />
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center px-6 py-8">
+        <div className="w-full max-w-4xl h-full">
+          <Editor
+            height="100%"
+            width="100%"
+            language={language}
+            value={content}
+            theme="vs-dark"
+            onMount={handleEditorMount}
+            options={{
+              readOnly: false,
+              minimap: { enabled: false },
+              fontSize: 15,
+              lineNumbers: "off",
+              glyphMargin: false,
+              folding: false,
+              lineDecorationsWidth: 0,
+              lineNumbersMinChars: 0,
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+              padding: { top: 24, bottom: 24 },
+              fontFamily: "var(--font-geist-mono), monospace",
+              renderLineHighlight: "none",
+              overviewRulerLanes: 0,
+              hideCursorInOverviewRuler: true,
+              cursorBlinking: "blink",
+              cursorStyle: "line",
+              smoothScrolling: true,
+              tabSize: 2,
+            }}
+          />
+        </div>
       </div>
     </div>
   );
