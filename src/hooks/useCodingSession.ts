@@ -47,6 +47,7 @@ export function useCodingSession(initialConfig?: Partial<SessionConfig>) {
       initialConfig?.workIntervalMinutes ?? DEFAULT_WORK_INTERVAL_MINUTES,
     restIntervalMinutes:
       initialConfig?.restIntervalMinutes ?? DEFAULT_REST_INTERVAL_MINUTES,
+    codingLength: initialConfig?.codingLength ?? "long",
   });
 
   const [status, setStatus] = useState<SessionStatus>("idle");

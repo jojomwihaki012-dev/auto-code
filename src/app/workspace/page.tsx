@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   FolderTree,
@@ -15,7 +15,12 @@ import {
   findFileByPath,
   upsertFileInTree,
 } from "@/lib/demoAgent";
-import { findLibrarySteps, pickNextLibraryTask } from "@/lib/libraryAgent";
+import { findLibrarySteps, isLastStepForRecipeId, listLibraryRecipes, pickNextLibraryTask } from "@/lib/libraryAgent";
+import {
+  loadTaskHistory,
+  recordTaskCompleted,
+  resetTaskCycle,
+} from "@/lib/taskHistory";
 import {
   LocalDirHandle,
   isLocalFolderSyncSupported,
@@ -27,15 +32,44 @@ import {
   ActivityEvent,
   AgentMode,
   AgentTask,
+  CodingLength,
   FileNode,
+  KeyboardDriverId,
   SessionConfig,
   TerminalLine,
+  TypingDisplay,
   TypingSpeed,
 } from "@/types/agent";
 import { TopBar } from "@/components/ide/TopBar";
 import { SessionConfigModal } from "@/components/ide/SessionConfigModal";
 import { FileExplorer } from "@/components/ide/FileExplorer";
-import { CodeEditorPanel } from "@/components/ide/CodeEditorPanel";
+import { CodeEditorPanel, type TypingRunState } from "@/components/ide/CodeEditorPanel";
+import {
+  HUMAN_TYPING_PRESETS,
+  applyHumanTypingEvent,
+  planHumanTyping,
+  type HumanTypingEvent,
+} from "@/lib/humanTyping";
+import {
+  buildKeyboardScriptForText,
+  createKeyboardDriver,
+  executeKeyboardScript,
+  isKeyboardDriverId,
+  type KeyboardDriver,
+  type MonacoLikeEditor,
+} from "@/lib/keyboardAutomation";
+import {
+  KEEP_ALIVE_INTERVAL_MS,
+  KEEP_ALIVE_STALE_MS,
+  SilentAudioFallback,
+  WakeLockManager,
+  clearTypingResume,
+  loadTypingResume,
+  saveTypingResume,
+  sendKeepAlivePing,
+  type KeepAliveState,
+  type TypingResumeState,
+} from "@/lib/keepAlive";
 import { RightPanel } from "@/components/ide/RightPanel";
 import { TerminalPanel } from "@/components/ide/TerminalPanel";
 import { FullScreenCodingMode } from "@/components/ide/FullScreenCodingMode";
@@ -85,36 +119,16 @@ function nowTime(): string {
   });
 }
 
-function computeTypingTick(
-  text: string,
-  index: number,
-  speed: TypingSpeed
-): { chunkSize: number; delayMs: number } {
-  const speedMultiplier =
-    speed === "slow" ? 1.8 : speed === "fast" ? 0.35 : 1.0;
-
-  // 1 character per tick for ~5 chars/sec at Normal
-  const chunkSize = 1;
-  const nextChar = text[index] ?? "";
-
-  // Base delay calibrated for ~5 chars/sec at Normal (~180-220ms per char)
-  let delayMs = (180 + Math.random() * 40) * speedMultiplier;
-
-  if (nextChar === " ") {
-    delayMs += (40 + Math.random() * 50) * speedMultiplier;
-  } else if (nextChar === "\n") {
-    delayMs += (140 + Math.random() * 140) * speedMultiplier;
-  } else if (nextChar === "{" || nextChar === "}" || nextChar === ";") {
-    delayMs += (120 + Math.random() * 120) * speedMultiplier;
-  }
-
-  // Occasional brief "thinking" pause at line/statement boundaries
-  if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.05) {
-    delayMs += (300 + Math.random() * 350) * speedMultiplier;
-  }
-
-  return { chunkSize, delayMs: Math.round(delayMs) };
-}
+/**
+ * Human typing used to be a fixed 1-char tick here (~180–220 ms per
+ * character, with a couple of ad-hoc pauses). It now lives in
+ * `src/lib/humanTyping.ts` (`planHumanTyping`): variable per-key
+ * delays, bursts, longer pauses at line breaks / punctuation, and
+ * occasional typo-then-Backspace corrections. The plan is built once
+ * per file and consumed event by event below, so pausing / stopping
+ * never loses the typist's place — and playing the whole plan always
+ * produces exactly the intended text.
+ */
 
 export default function CodeBonaIDEPage() {
   const router = useRouter();
@@ -135,6 +149,99 @@ export default function CodeBonaIDEPage() {
   const [agentMode, setAgentMode] = useState<AgentMode>("demo");
   const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
   const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
+  // Human Mode is the default for Demo and Library sessions: the agent
+  // types key by key, like a person, instead of pasting whole blocks.
+  // It only simulates typing speed/rhythm inside this app's own
+  // editor — it does not claim the agent is a human.
+  const [humanModeEnabled, setHumanModeEnabled] = useState(true);
+  const [stopAfterCurrentFile, setStopAfterCurrentFile] = useState(false);
+  // Typing display: "invisible" (default) hides every human-typing
+  // indicator in the code area — the "Human typing" pill, the live
+  // WPM / current key, the "Typing:" status bar, and the typing
+  // keyboard steps in the Activity feed. "visible" shows them all
+  // again. This is display only: the agent still types key by key
+  // underneath either way.
+  const [typingDisplay, setTypingDisplay] =
+    useState<TypingDisplay>("invisible");
+  const typingDisplayRef = useRef<TypingDisplay>("invisible");
+  // Code-only mode: while a session is coding, only code is on the
+  // screen — no panels, headers, labels or status bar. On by default
+  // during coding; Esc exits back to the normal workspace.
+  const [codeOnlyMode, setCodeOnlyMode] = useState(true);
+  const codeOnlyModeRef = useRef(true);
+  // Keep-alive: heartbeat + wake lock + resume state while a
+  // session runs, so a long file is never killed mid-typing by
+  // the screen sleeping, the tab being hidden, a reload or a
+  // network drop. On by default; see src/lib/keepAlive.ts for
+  // the honest limits (no closed browser, no trial extension).
+  const [keepAliveEnabled, setKeepAliveEnabled] = useState(true);
+  const keepAliveEnabledRef = useRef(true);
+  // Keyboard driver: how keystrokes reach the editor. "monaco"
+  // (default) sends them through the editor itself; "synthetic"
+  // dispatches real DOM KeyboardEvents to the editor element
+  // (isTrusted: false — they cannot leave the page); "memory" is
+  // in-memory only. Persisted with the other session settings and
+  // applied when a session starts.
+  const [keyboardDriver, setKeyboardDriver] =
+    useState<KeyboardDriverId>("monaco");
+  const keyboardDriverRef = useRef<KeyboardDriverId>("monaco");
+  const [keepAliveState, setKeepAliveState] =
+    useState<KeepAliveState>("off");
+  const [lastHeartbeatAt, setLastHeartbeatAt] = useState<number | null>(null);
+  // "Now" for the keep-alive "Xs ago" label. Starts at 0 (never
+  // read during prerender — Date.now() in a useState initializer
+  // breaks the production build) and is set from the ticker
+  // effect below once a session is active.
+  const [keepAliveNowMs, setKeepAliveNowMs] = useState(0);
+  const wakeLockManagerRef = useRef<WakeLockManager | null>(null);
+  const audioFallbackRef = useRef<SilentAudioFallback | null>(null);
+  // Resume offer: an interrupted typing run found in localStorage
+  // (reload / tab close / network drop mid-file). Shown in the
+  // normal workspace only — never in code-only mode, where no
+  // words are on screen.
+  const [resumeState, setResumeState] = useState<TypingResumeState | null>(
+    null
+  );
+  // Coding length: how much code to type per task. Long is the
+  // default — the full expanded file, several hundred lines. Short
+  // is the original short recipe; Full adds the supporting files.
+  // Applied when a session starts (and when the agent auto-selects
+  // the next task); changing it mid-session does not rebuild the
+  // plan already being typed.
+  const [codingLength, setCodingLength] = useState<CodingLength>("long");
+  const codingLengthRef = useRef<CodingLength>("long");
+  // Typing-specific Activity feed entries (Backspace typo-fix,
+  // Ctrl+S, "Human Mode on/off", "Typing paused/stopped") are only
+  // logged when Typing display is Visible. In Invisible mode they
+  // are dropped, so the feed only shows normal file/session events
+  // (file created, session started/stopped, ...). Defined here with
+  // setActivities directly — appendActivity is declared later, and
+  // the pause/stop/toggle handlers below need this first.
+  const appendTypingActivity = useCallback(
+    (message: string, detail?: string) => {
+      if (typingDisplayRef.current !== "visible") return;
+      setActivities((prev) => [
+        {
+          id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          message,
+          detail,
+          type: "keyboard" as const,
+          timestamp: nowTime(),
+        },
+        ...prev.slice(0, 49),
+      ]);
+    },
+    []
+  );
+  // True once the persisted Human Mode settings have been loaded from
+  // localStorage (see below) — the persist effect must not run before
+  // that, or it would overwrite the stored values with the defaults.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [typingRunState, setTypingRunState] =
+    useState<TypingRunState>("idle");
+  const [lastKeyboardAction, setLastKeyboardAction] = useState<string | null>(
+    null
+  );
   const [isEditorFocused, setIsEditorFocused] = useState(false);
   const [showTerminal, setShowTerminal] = useState(true);
   const [terminalHeight, setTerminalHeight] = useState(140);
@@ -162,6 +269,41 @@ export default function CodeBonaIDEPage() {
   const [aiEditingPath, setAiEditingPath] = useState<string | null>(null);
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [currentTaskTitle, setCurrentTaskTitle] = useState<string | null>(null);
+  // Persistent task history (server-side, see src/lib/taskHistory.ts):
+  // which library tasks the agent has already done, and which cycle
+  // we are on. The agent never picks a done task until every task
+  // has been done once, then a new cycle starts.
+  const [completedTaskIds, setCompletedTaskIds] = useState<string[]>([]);
+  const [taskCycle, setTaskCycle] = useState(1);
+  const completedTaskIdsRef = useRef<string[]>([]);
+  const taskCycleRef = useRef(1);
+  useEffect(() => {
+    taskCycleRef.current = taskCycle;
+  }, [taskCycle]);
+  const recordCompletedTask = useCallback((recipeId: string) => {
+    if (completedTaskIdsRef.current.includes(recipeId)) return;
+    completedTaskIdsRef.current = [
+      ...completedTaskIdsRef.current,
+      recipeId,
+    ];
+    setCompletedTaskIds(completedTaskIdsRef.current);
+    // Fire-and-forget: the local state above is already updated, and
+    // the server call only persists it (falling back to localStorage
+    // when signed out).
+    void recordTaskCompleted(recipeId).then((data) => {
+      completedTaskIdsRef.current = data.completedIds;
+      setCompletedTaskIds(data.completedIds);
+      setTaskCycle(data.cycle);
+    });
+  }, []);
+  const libraryTasks = useMemo(
+    () =>
+      listLibraryRecipes().map((r) => ({
+        ...r,
+        done: completedTaskIds.includes(r.id),
+      })),
+    [completedTaskIds]
+  );
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
     {
@@ -191,6 +333,667 @@ export default function CodeBonaIDEPage() {
   useEffect(() => {
     typingSpeedRef.current = typingSpeed;
   }, [typingSpeed]);
+
+  // Human typing state. The typing plan for the current file is built
+  // once (see planHumanTyping) and consumed event by event, so
+  // Pause / Stop never lose the typist's place.
+  const humanModeRef = useRef(humanModeEnabled);
+  useEffect(() => {
+    humanModeRef.current = humanModeEnabled;
+  }, [humanModeEnabled]);
+  const typingPausedRef = useRef(false);
+  // The user paused typing themselves (Pause button / shortcut),
+  // as opposed to a work/rest break pausing it (breakPausedRef).
+  // The break handler must not clear a deliberate user pause.
+  const userPausedRef = useRef(false);
+  // A work/rest break paused typing at the current event boundary.
+  // The plan and index are preserved, so typing resumes exactly
+  // where it left off when the break ends — the break never kills
+  // a file mid-typing and never loses a character.
+  const breakPausedRef = useRef(false);
+  // Throttle for the typing resume state: saved at most every 2s
+  // during typing (plus on pause/stop and on unload), never per
+  // keystroke.
+  const lastResumeSaveAtRef = useRef(0);
+  const typingStopRef = useRef(false);
+  const typingAbortControllerRef = useRef<AbortController | null>(null);
+  const typingPlanRef = useRef<HumanTypingEvent[] | null>(null);
+  const typingPlanStepIdRef = useRef<string | null>(null);
+  const typingEventIndexRef = useRef(0);
+  const typedSoFarRef = useRef("");
+  const editorRef = useRef<MonacoLikeEditor | null>(null);
+  const keyboardDriverInstanceRef = useRef<KeyboardDriver | null>(null);
+  // What the current instance was built for, so getKeyboardDriver()
+  // rebuilds it when the setting changes or the editor remounts
+  // instead of typing through a stale driver.
+  const keyboardDriverInstanceIdRef = useRef<KeyboardDriverId | null>(null);
+  const keyboardDriverInstanceEditorRef = useRef<MonacoLikeEditor | null>(null);
+
+  const getKeyboardDriver = () => {
+    if (
+      !keyboardDriverInstanceRef.current ||
+      keyboardDriverInstanceIdRef.current !== keyboardDriverRef.current ||
+      keyboardDriverInstanceEditorRef.current !== editorRef.current
+    ) {
+      keyboardDriverInstanceRef.current = createKeyboardDriver(
+        keyboardDriverRef.current,
+        editorRef.current
+      );
+      keyboardDriverInstanceIdRef.current = keyboardDriverRef.current;
+      keyboardDriverInstanceEditorRef.current = editorRef.current;
+    }
+    return keyboardDriverInstanceRef.current;
+  };
+
+  // Mirror of stopAfterCurrentFile for the typing loop, which only
+  // restarts when `status` changes (see sessionSnapshotRef below).
+  const stopAfterCurrentFileRef = useRef(false);
+
+  // ---- Workspace auto-save -------------------------------------------
+  // The old save was a 1200 ms debounce on every state change, so
+  // during continuous typing the timer was reset on every keystroke
+  // and never fired — and Stop set status to "idle", which skipped
+  // the save entirely. The new save has three triggers:
+  //  * a trailing save: 1.2 s after the last change, and
+  //  * a max-interval save: at most 10 s between saves while typing
+  //    continuously (checked by a 500 ms interval while working), and
+  //  * an explicit flush on stop / pause / file completion (below),
+  //    so a stopped or finished run always leaves the server-side
+  //    state up to date. It never fires per keystroke.
+  const workspaceSnapshotRef = useRef({
+    files,
+    tasks,
+    activities,
+    previewHtml,
+    task: config.task,
+  });
+  useEffect(() => {
+    workspaceSnapshotRef.current = {
+      files,
+      tasks,
+      activities,
+      previewHtml,
+      task: config.task,
+    };
+  }, [files, tasks, activities, previewHtml, config.task]);
+  const lastSaveAtRef = useRef(0);
+  const lastChangeAtRef = useRef(0);
+  const saveDirtyRef = useRef(false);
+  const saveInFlightRef = useRef(false);
+  const saveQueuedRef = useRef(false);
+  const saveWorkspaceNow = useCallback(
+    async (overrides?: {
+      files?: FileNode[];
+      tasks?: AgentTask[];
+      activities?: ActivityEvent[];
+      previewHtml?: string;
+      task?: string;
+    }) => {
+      // Loop (not recursion — a self-referencing useCallback breaks
+      // React Compiler memoization): if a save was requested while
+      // one was in flight, run one more save with the latest
+      // snapshot once the in-flight one finishes.
+      let pending = overrides;
+      for (;;) {
+        if (saveInFlightRef.current) {
+          saveQueuedRef.current = true;
+          return;
+        }
+        saveInFlightRef.current = true;
+        setSaveStatus("saving");
+        const snap = workspaceSnapshotRef.current;
+        const body = {
+          task: pending?.task ?? snap.task,
+          files: pending?.files ?? snap.files,
+          tasks: pending?.tasks ?? snap.tasks,
+          activities: (pending?.activities ?? snap.activities).slice(0, 30),
+          previewHtml: pending?.previewHtml ?? snap.previewHtml,
+        };
+        try {
+          const res = await fetch("/api/agent/workspace", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (res.ok) {
+            setSaveStatus("saved");
+            lastSaveAtRef.current = Date.now();
+            saveDirtyRef.current = false;
+          }
+        } catch {
+          // Keep the dirty flag so the interval below retries.
+        } finally {
+          saveInFlightRef.current = false;
+        }
+        if (!saveQueuedRef.current) return;
+        saveQueuedRef.current = false;
+        pending = undefined;
+      }
+    },
+    []
+  );
+  // Mark the workspace dirty whenever its contents change.
+  useEffect(() => {
+    saveDirtyRef.current = true;
+    lastChangeAtRef.current = Date.now();
+  }, [files, tasks, activities, previewHtml]);
+  // Trailing + max-interval saver: runs while a session is active
+  // (working / break / paused), never while idle.
+  useEffect(() => {
+    if (status === "idle") return;
+    const id = setInterval(() => {
+      if (!saveDirtyRef.current) return;
+      const now = Date.now();
+      const quietForMs = now - lastChangeAtRef.current;
+      const sinceSaveMs = now - lastSaveAtRef.current;
+      if (quietForMs >= 1200 || sinceSaveMs >= 10000) {
+        void saveWorkspaceNow();
+      }
+    }, 500);
+    return () => clearInterval(id);
+  }, [status, saveWorkspaceNow]);
+
+  // ---- Coding activity keep-alive: resume state --------------------
+  // The typing resume state (src/lib/keepAlive.ts) is what lets a
+  // reload / tab close / network drop pick up exactly where typing
+  // stopped: which file and task, and how many characters were
+  // already typed. The full file content is NOT stored — on resume
+  // it is regenerated from the library recipe and the saved text
+  // must be a prefix of it, otherwise the file is retyped from
+  // scratch. Saved throttled during typing, on pause, and on
+  // unload; cleared on a deliberate stop, on stop-after-file, and
+  // when the session timer completes (those are finished sessions,
+  // not interruptions).
+  const sessionStatusRef = useRef(status);
+  useEffect(() => {
+    sessionStatusRef.current = status;
+  }, [status]);
+  const persistTypingResume = useCallback(() => {
+    const steps = planRef.current.steps;
+    const step = steps[stepIndexRef.current];
+    if (!step || !step.filePath || !step.code) return;
+    if (typedSoFarRef.current.length === 0) return;
+    saveTypingResume({
+      version: 1,
+      task: config.task,
+      filePath: step.filePath,
+      language: step.language ?? "typescript",
+      recipeId: step.recipeId ?? step.id,
+      stepId: step.id,
+      typedLength: typedSoFarRef.current.length,
+      codingLength: codingLengthRef.current,
+      codeOnlyMode: codeOnlyModeRef.current,
+      totalDurationMinutes: config.totalDurationMinutes,
+      workIntervalMinutes: config.workIntervalMinutes,
+      restIntervalMinutes: config.restIntervalMinutes,
+      sessionStatus:
+        sessionStatusRef.current === "paused" ? "paused" : "working",
+      savedAt: Date.now(),
+    });
+  }, [config]);
+  const persistTypingResumeThrottled = useCallback(() => {
+    const now = Date.now();
+    if (now - lastResumeSaveAtRef.current < 2000) return;
+    lastResumeSaveAtRef.current = now;
+    persistTypingResume();
+  }, [persistTypingResume]);
+  // Ref mirror: the typing loop intentionally only restarts when
+  // `status` changes (adding this as an effect dep would restart
+  // typing whenever the session config changes).
+  const persistTypingResumeThrottledRef = useRef(persistTypingResumeThrottled);
+  useEffect(() => {
+    persistTypingResumeThrottledRef.current = persistTypingResumeThrottled;
+  }, [persistTypingResumeThrottled]);
+  // Reload / tab close mid-typing: the resume state above is
+  // written synchronously (localStorage), and the workspace state
+  // is sent with sendBeacon as a best effort — fetch() would not
+  // reliably finish during unload.
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (
+        sessionStatusRef.current === "working" ||
+        sessionStatusRef.current === "paused" ||
+        sessionStatusRef.current === "break"
+      ) {
+        persistTypingResume();
+        try {
+          const snap = workspaceSnapshotRef.current;
+          navigator.sendBeacon(
+            "/api/agent/workspace",
+            new Blob(
+              [
+                JSON.stringify({
+                  task: snap.task,
+                  files: snap.files,
+                  tasks: snap.tasks,
+                  activities: snap.activities.slice(0, 30),
+                  previewHtml: snap.previewHtml,
+                }),
+              ],
+              { type: "application/json" }
+            )
+          );
+        } catch {
+          // Best effort only — the localStorage resume state is
+          // the reliable record.
+        }
+      }
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("beforeunload", handlePageHide);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("beforeunload", handlePageHide);
+    };
+  }, [persistTypingResume]);
+  // Load any interrupted-run resume state on mount, for the
+  // resume banner in the normal workspace (never in code-only).
+  // Deferred to a microtask so the effect only schedules the
+  // update instead of setting state synchronously during render.
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const found = loadTypingResume();
+      if (found) setResumeState(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ---- Persisted Human Mode settings ----------------------------------
+  // When a session ends (stopped, or the timer completes), bring the
+  // side panels back: they are hidden while coding, and the idle
+  // header has no Panels toggle, so without this the file explorer
+  // and the Task Library would stay hidden after a session with no
+  // way to bring them back from the top bar.
+  useEffect(() => {
+    if (status !== "idle" && status !== "completed") return;
+    // Deferred to a microtask so the effect only schedules the
+    // update instead of setting state synchronously during render.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setShowPanels(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [status]);
+  // Code-only mode ends automatically when the session ends
+  // (stopped / completed / idle): the normal workspace comes back
+  // on its own, so files, tasks and results are visible again.
+  // Paused sessions keep it — Esc exits it while paused.
+  useEffect(() => {
+    if (status !== "idle" && status !== "completed") return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setIsCodingModeOpen(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [status]);
+  // (activities, tasks) only reach the snapshot ref after a render,
+  // so a save fired in the same tick as the final activity would
+  // otherwise persist the state from just before it. The delayed
+  // save picks up the final entries; both are cheap and idempotent.
+  const flushSaveSoon = useCallback(() => {
+    void saveWorkspaceNow();
+    window.setTimeout(() => void saveWorkspaceNow(), 300);
+  }, [saveWorkspaceNow]);
+  // Human Mode, typing speed and stop-after-current-file are stored in
+  // localStorage, restored on load, and (via the bridge effect below)
+  // synced to VS Code whenever they change.
+  useEffect(() => {
+    // Deferred to a microtask so the effect only schedules the
+    // restore instead of setting state synchronously during render.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const raw = window.localStorage.getItem(
+          "codebona:human-mode-settings-v1"
+        );
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            humanModeEnabled?: unknown;
+            typingSpeed?: unknown;
+            stopAfterCurrentFile?: unknown;
+            typingDisplay?: unknown;
+            codingLength?: unknown;
+            codeOnlyMode?: unknown;
+            keepAliveEnabled?: unknown;
+            keyboardDriver?: unknown;
+          };
+          if (typeof parsed.humanModeEnabled === "boolean") {
+            setHumanModeEnabled(parsed.humanModeEnabled);
+            humanModeRef.current = parsed.humanModeEnabled;
+          }
+          if (
+            parsed.typingSpeed === "slow" ||
+            parsed.typingSpeed === "normal" ||
+            parsed.typingSpeed === "fast"
+          ) {
+            setTypingSpeed(parsed.typingSpeed);
+            typingSpeedRef.current = parsed.typingSpeed;
+          }
+          if (typeof parsed.stopAfterCurrentFile === "boolean") {
+            setStopAfterCurrentFile(parsed.stopAfterCurrentFile);
+            stopAfterCurrentFileRef.current = parsed.stopAfterCurrentFile;
+          }
+          if (
+            parsed.typingDisplay === "invisible" ||
+            parsed.typingDisplay === "visible"
+          ) {
+            setTypingDisplay(parsed.typingDisplay);
+            typingDisplayRef.current = parsed.typingDisplay;
+          }
+          if (
+            parsed.codingLength === "short" ||
+            parsed.codingLength === "long" ||
+            parsed.codingLength === "full"
+          ) {
+            setCodingLength(parsed.codingLength);
+            codingLengthRef.current = parsed.codingLength;
+          }
+          if (typeof parsed.codeOnlyMode === "boolean") {
+            setCodeOnlyMode(parsed.codeOnlyMode);
+            codeOnlyModeRef.current = parsed.codeOnlyMode;
+          }
+          if (typeof parsed.keepAliveEnabled === "boolean") {
+            setKeepAliveEnabled(parsed.keepAliveEnabled);
+            keepAliveEnabledRef.current = parsed.keepAliveEnabled;
+          }
+          if (isKeyboardDriverId(parsed.keyboardDriver)) {
+            setKeyboardDriver(parsed.keyboardDriver);
+            keyboardDriverRef.current = parsed.keyboardDriver;
+          }
+        }
+      } catch {
+        // Corrupt stored settings: keep the defaults.
+      }
+      setSettingsLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    try {
+      window.localStorage.setItem(
+        "codebona:human-mode-settings-v1",
+        JSON.stringify({ humanModeEnabled, typingSpeed, stopAfterCurrentFile, typingDisplay, codingLength, codeOnlyMode, keepAliveEnabled, keyboardDriver })
+      );
+    } catch {
+      // Storage unavailable (private mode, etc.): settings just
+      // don't persist for this browser.
+    }
+  }, [settingsLoaded, humanModeEnabled, typingSpeed, stopAfterCurrentFile, typingDisplay, codingLength, codeOnlyMode, keepAliveEnabled, keyboardDriver]);
+
+  const handlePauseTyping = () => {
+    typingPausedRef.current = true;
+    userPausedRef.current = true;
+    setTypingRunState("paused");
+    bridgeRef.current?.sendPause();
+    // Save the resume state now: a reload while paused must offer
+    // to continue from exactly here.
+    persistTypingResume();
+    appendTypingActivity("Typing paused", "Human Mode — Resume typing to continue");
+  };
+
+  const handleResumeTyping = () => {
+    typingPausedRef.current = false;
+    userPausedRef.current = false;
+    typingStopRef.current = false;
+    setTypingRunState("typing");
+    bridgeRef.current?.sendResume();
+  };
+
+  const handleStopTyping = () => {
+    // Abort the current typing run, keep the partial text that is
+    // already typed, and pause the session so typing does not
+    // immediately restart. Resuming the session continues the same
+    // file from the same place (the plan and index are preserved).
+    typingAbortControllerRef.current?.abort();
+    typingStopRef.current = true;
+    typingPausedRef.current = false;
+    userPausedRef.current = false;
+    setTypingRunState("idle");
+    setAiEditingPath(null);
+    bridgeRef.current?.sendStop();
+    // Save the resume state: stopping typing is a pause, not a
+    // finished session — a reload must be able to resume it.
+    persistTypingResume();
+    // Trailing save: Stop used to set the session idle, which skipped
+    // the debounced save entirely. Flush now (and once more after
+    // the final activity lands) so the server-side saved state
+    // includes the partial text typed so far.
+    flushSaveSoon();
+    appendTerminal("Typing stopped — partial file kept.", "info");
+    appendTypingActivity("Typing stopped", "Partial file kept — resume the session to continue");
+    pauseSession();
+  };
+
+  const handleToggleStopAfterCurrentFile = (enabled: boolean) => {
+    setStopAfterCurrentFile(enabled);
+    stopAfterCurrentFileRef.current = enabled;
+    appendTypingActivity(
+      enabled
+        ? "Will stop after the current file"
+        : "Stop after current file off — will keep going to the next task",
+      enabled
+        ? "The session stops cleanly (and saves) when this file completes"
+        : "Auto-selects the next task, as before"
+    );
+  };
+
+  const handleToggleTypingDisplay = (display: TypingDisplay) => {
+    // Display only: the typing behaviour underneath never changes.
+    // No feed entry — the toggle itself shows the state, and in
+    // Invisible mode a feed entry announcing the setting would
+    // itself be a typing indicator.
+    setTypingDisplay(display);
+    typingDisplayRef.current = display;
+    const preset = HUMAN_TYPING_PRESETS[typingSpeedRef.current];
+    bridgeRef.current?.sendHumanSettings({
+      enabled: humanModeRef.current,
+      wpm: preset.wpm,
+      typoRate: preset.typoRate,
+      typingDisplay: display,
+    });
+  };
+
+  const handleToggleHumanMode = (enabled: boolean) => {
+    setHumanModeEnabled(enabled);
+    humanModeRef.current = enabled;
+    const preset = HUMAN_TYPING_PRESETS[typingSpeedRef.current];
+    bridgeRef.current?.sendHumanSettings({
+      enabled,
+      wpm: preset.wpm,
+      typoRate: preset.typoRate,
+      typingDisplay: typingDisplayRef.current,
+    });
+    appendTypingActivity(
+      enabled
+        ? "Human Mode on — typing like a person"
+        : "Human Mode off — code will be applied instantly",
+      enabled
+        ? `~${preset.wpm} WPM, variable delays, typo + correction`
+        : "Instant apply"
+    );
+  };
+
+  // Share Human Mode settings with the VS Code bridge whenever they change.
+  useEffect(() => {
+    if (!bridgeConnected) return;
+    const preset = HUMAN_TYPING_PRESETS[typingSpeed];
+    bridgeRef.current?.sendHumanSettings({
+      enabled: humanModeEnabled,
+      wpm: preset.wpm,
+      typoRate: preset.typoRate,
+      typingDisplay,
+    });
+    bridgeRef.current?.sendSetSpeed(preset.wpm);
+  }, [bridgeConnected, humanModeEnabled, typingSpeed, typingDisplay]);
+
+  // ---- Coding activity keep-alive ----------------------------------
+  // Heartbeat: every 30s while a session is active (and immediately
+  // when the tab becomes visible again), POST /api/agent/keep-alive
+  // records last-activity server-side and checks access. Cheap —
+  // one tiny JSON write, no file content, never per keystroke. If
+  // the server says access has ended (trial / subscription over,
+  // suspended), the session stops cleanly: keep-alive never
+  // extends access. A failed heartbeat marks the chip
+  // "Reconnecting…" and retries on the next interval; the typed
+  // code is still saved locally and resumes afterwards.
+  const sessionActive =
+    status === "working" || status === "break" || status === "paused";
+  const heartbeatRef = useRef({
+    task: config.task,
+    filePath: selectedPath,
+    status,
+  });
+  useEffect(() => {
+    heartbeatRef.current = {
+      task: config.task,
+      filePath: selectedPath,
+      status,
+    };
+  }, [config.task, selectedPath, status]);
+  useEffect(() => {
+    if (!sessionActive || !keepAliveEnabled) {
+      // Deferred to a microtask so the effect only schedules the
+      // update instead of setting state synchronously during render.
+      let cancelledOff = false;
+      queueMicrotask(() => {
+        if (!cancelledOff) setKeepAliveState("off");
+      });
+      return () => {
+        cancelledOff = true;
+      };
+    }
+    let cancelled = false;
+    let staleTimer: ReturnType<typeof setTimeout> | null = null;
+    const ping = async () => {
+      try {
+        const result = await sendKeepAlivePing({
+          status: heartbeatRef.current.status,
+          task: heartbeatRef.current.task,
+          filePath: heartbeatRef.current.filePath,
+        });
+        if (cancelled) return;
+        if (result.accessEnded) {
+          // Access ended mid-session: stop cleanly, keep the typed
+          // code (the resume state stays, so renewing access and
+          // resuming picks up where it stopped).
+          setKeepAliveState("off");
+          appendTerminal(
+            "Access ended (trial / subscription) — session stopped. Your typed code is saved; resume after renewing.",
+            "stderr"
+          );
+          appendActivity(
+            "Session stopped — access ended",
+            "system",
+            "Trial or subscription expired; keep-alive does not extend access"
+          );
+          flushSaveSoon();
+          stopSessionRef.current();
+          return;
+        }
+        setLastHeartbeatAt(Date.now());
+        setKeepAliveState("alive");
+        if (staleTimer) clearTimeout(staleTimer);
+        staleTimer = setTimeout(() => {
+          if (!cancelled) setKeepAliveState("stale");
+        }, KEEP_ALIVE_STALE_MS);
+      } catch {
+        if (!cancelled) setKeepAliveState("reconnecting");
+      }
+    };
+    void ping();
+    const id = setInterval(() => void ping(), KEEP_ALIVE_INTERVAL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void ping();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      if (staleTimer) clearTimeout(staleTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // Deliberately not depending on `status` per-tick values: the
+    // heartbeat reads them from heartbeatRef so the interval is
+    // never torn down and rebuilt by unrelated renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionActive, keepAliveEnabled]);
+  // "Xs ago" ticker for the keep-alive chip: refresh every 5s
+  // while a session is active, so the age never goes stale on screen.
+  useEffect(() => {
+    if (!sessionActive) return;
+    // Deferred to a microtask so the effect only schedules the
+    // update instead of setting state synchronously during render.
+    queueMicrotask(() => setKeepAliveNowMs(Date.now()));
+    const id = setInterval(() => setKeepAliveNowMs(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, [sessionActive]);
+  // Screen Wake Lock, owned by the page for the whole session —
+  // not only while the code-only fullscreen view is open (the
+  // fullscreen component used to hold its own lock; that is now
+  // removed so the lock is held exactly once). Re-acquired when
+  // the tab becomes visible again, because browsers release the
+  // lock when a tab is hidden. If the API is missing or denied,
+  // a silent-audio fallback is tried (see src/lib/keepAlive.ts —
+  // honestly a weak fallback) and the session carries on: the
+  // resume state is the real safety net.
+  useEffect(() => {
+    if (!sessionActive || !keepAliveEnabled) return;
+    if (!wakeLockManagerRef.current) {
+      wakeLockManagerRef.current = new WakeLockManager();
+    }
+    if (!audioFallbackRef.current) {
+      audioFallbackRef.current = new SilentAudioFallback();
+    }
+    const manager = wakeLockManagerRef.current;
+    const fallback = audioFallbackRef.current;
+    let fallbackOn = false;
+    let announced = false;
+    const ensure = async () => {
+      const held = await manager.request();
+      if (!held && !fallbackOn) {
+        fallbackOn = fallback.start();
+        if (!announced) {
+          announced = true;
+          appendTerminal(
+            fallbackOn
+              ? "Screen Wake Lock is unavailable in this browser — using the silent-audio fallback (weak: the screen may still sleep). Your progress is still saved and resumable."
+              : "Screen Wake Lock is unavailable in this browser — your progress is still saved and resumable after a reload.",
+            "info"
+          );
+        }
+      }
+    };
+    void ensure();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void ensure();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      void manager.release();
+      if (fallbackOn) fallback.stop();
+    };
+  }, [sessionActive, keepAliveEnabled]);
+
+  // Mirror stopSession for the typing loop, which intentionally only
+  // restarts when `status` changes (adding it as an effect dep would
+  // restart typing whenever the session config changes).
+  const stopSessionRef = useRef(stopSession);
+  useEffect(() => {
+    stopSessionRef.current = stopSession;
+  }, [stopSession]);
 
   // Latest session values for the typing loop, which intentionally only
   // restarts when `status` changes (adding these as effect deps would
@@ -253,29 +1056,27 @@ export default function CodeBonaIDEPage() {
       .catch(() => {});
   }, [router]);
 
-  // Auto-save project files and coding progress when working
+  // Load the persistent task history (server-side; localStorage
+  // fallback when signed out). The agent uses it to skip tasks it
+  // has already done.
   useEffect(() => {
-    if (status === "idle") return;
-    const timer = setTimeout(() => {
-      setSaveStatus("saving");
-      fetch("/api/agent/workspace", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          task: config.task,
-          files,
-          tasks,
-          activities: activities.slice(0, 30),
-          previewHtml,
-        }),
-      })
-        .then((r) => {
-          if (r.ok) setSaveStatus("saved");
-        })
-        .catch(() => {});
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [status, config.task, files, tasks, activities, previewHtml]);
+    let cancelled = false;
+    void loadTaskHistory().then((data) => {
+      if (cancelled) return;
+      completedTaskIdsRef.current = data.completedIds;
+      setCompletedTaskIds(data.completedIds);
+      setTaskCycle(data.cycle);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-save lives with the save machinery above (trailing 1.2 s
+  // save + 10 s max-interval save while a session is active, plus
+  // explicit flushes on stop / pause / file completion). The old
+  // 1200 ms debounce here never fired during continuous typing,
+  // because every keystroke reset it.
 
   const appendTerminal = (
     text: string,
@@ -316,23 +1117,61 @@ export default function CodeBonaIDEPage() {
       return;
     }
 
-    const libraryMatches = findLibrarySteps(nextConfig.task);
+    // Refresh the persistent task history first: the record may have
+    // changed since the page loaded (another tab, or the API), and
+    // the filter below must see the latest done list — otherwise a
+    // task recorded done elsewhere would be picked again.
+    const freshHistory = await loadTaskHistory();
+    completedTaskIdsRef.current = freshHistory.completedIds;
+    setCompletedTaskIds(freshHistory.completedIds);
+    setTaskCycle(freshHistory.cycle);
+
+    const libraryMatches = findLibrarySteps(
+      nextConfig.task,
+      nextConfig.codingLength ?? codingLengthRef.current
+    );
+    // Remember the length for auto-selected follow-up tasks.
+    const sessionLength = nextConfig.codingLength ?? codingLengthRef.current;
+    setCodingLength(sessionLength);
+    codingLengthRef.current = sessionLength;
+    // Never pick a task already done in this cycle. If every match
+    // is done, start a new cycle (marked clearly in the terminal
+    // and activity feed) and use them again. Filter by recipeId, not
+    // step id: in Full mode a recipe has several steps (primary +
+    // supporting files) that share one recipeId, and an extra file
+    // must never be selected on its own after its recipe is done.
+    let startedNewCycle = 0;
+    let effectiveMatches = libraryMatches.filter(
+      (m) => !completedTaskIdsRef.current.includes(m.recipeId)
+    );
+    if (libraryMatches.length > 0 && effectiveMatches.length === 0) {
+      const nextCycle = taskCycle + 1;
+      setTaskCycle(nextCycle);
+      completedTaskIdsRef.current = [];
+      setCompletedTaskIds([]);
+      void resetTaskCycle();
+      effectiveMatches = libraryMatches;
+      // Noted after setActivities([]) below, so the message is not
+      // wiped by the session reset.
+      startedNewCycle = nextCycle;
+    }
     const newPlan =
-      libraryMatches.length > 0
+      effectiveMatches.length > 0
         ? {
-            tasks: libraryMatches.map((m) => ({
+            tasks: effectiveMatches.map((m) => ({
               id: m.id,
               title: `${m.title} (${m.filePath})`,
               status: "pending" as const,
               filePath: m.filePath,
             })),
-            steps: libraryMatches.map((m) => ({
+            steps: effectiveMatches.map((m) => ({
               id: m.id,
               taskTitle: `${m.title} (${m.filePath})`,
               action: "create" as const,
               filePath: m.filePath,
               language: m.language,
               code: m.content,
+              recipeId: m.recipeId,
             })),
           }
         : { tasks: [], steps: [] };
@@ -340,6 +1179,13 @@ export default function CodeBonaIDEPage() {
     planRef.current = newPlan;
     stepIndexRef.current = 0;
     charIndexRef.current = 0;
+    typingPlanRef.current = null;
+    typingPlanStepIdRef.current = null;
+    typingEventIndexRef.current = 0;
+    typedSoFarRef.current = "";
+    typingStopRef.current = false;
+    typingPausedRef.current = false;
+    setTypingRunState("idle");
 
     setFiles(INITIAL_FILES);
     setSelectedPath("src/components/App.tsx");
@@ -349,8 +1195,19 @@ export default function CodeBonaIDEPage() {
     setPreviewHtml(DEFAULT_PREVIEW_HTML);
     setActivities([]);
     appendTerminal(`$ codebona start --task "${nextConfig.task}"`, "command");
+    if (startedNewCycle > 0) {
+      appendTerminal(
+        `↻ Starting task cycle ${startedNewCycle} — all matching tasks were already done.`,
+        "info"
+      );
+      appendActivity(
+        `Starting task cycle ${startedNewCycle}`,
+        "system",
+        "All matching tasks had already been done once"
+      );
+    }
 
-    if (agentMode === "demo" && libraryMatches.length === 0) {
+    if (agentMode === "demo" && effectiveMatches.length === 0) {
       const msg =
         "No suitable recipe found in codebona-library-agent.json for this task. Try keywords like landing, contact, faq, dark mode, tabs, modal, python, java, sql, test, or readme.";
       appendTerminal(msg, "info");
@@ -359,14 +1216,39 @@ export default function CodeBonaIDEPage() {
       appendActivity(
         agentMode === "live"
           ? "Started live AI coding session"
-          : `Started Library Mode (${libraryMatches.length} matching recipes)`,
+          : `Started Library Mode (${effectiveMatches.length} matching recipes)`,
         "system"
       );
     }
 
+    // Code-only mode (on by default): while the session is coding,
+    // only code is on screen. The session settings modal can turn
+    // it off, in which case the session runs in the normal
+    // workspace instead.
+    const sessionCodeOnly = nextConfig.codeOnlyMode ?? codeOnlyModeRef.current;
+    setCodeOnlyMode(sessionCodeOnly);
+    codeOnlyModeRef.current = sessionCodeOnly;
+    // Keep-alive for this session (heartbeat + wake lock + resume
+    // state), from the session settings modal. Default on.
+    const sessionKeepAlive =
+      nextConfig.keepAliveEnabled ?? keepAliveEnabledRef.current;
+    setKeepAliveEnabled(sessionKeepAlive);
+    keepAliveEnabledRef.current = sessionKeepAlive;
+    // Keyboard driver for this session, from the session settings
+    // modal. Default "monaco". The typing loop reads it through
+    // getKeyboardDriver(), which rebuilds the driver when it changes.
+    const sessionDriver =
+      nextConfig.keyboardDriver ?? keyboardDriverRef.current;
+    setKeyboardDriver(sessionDriver);
+    keyboardDriverRef.current = sessionDriver;
+    // A fresh session start is not an interruption: any stale
+    // resume state from a previous run is discarded.
+    clearTypingResume();
+    setResumeState(null);
+
     setShowPanels(false);
     setShowTerminal(true);
-    setIsCodingModeOpen(true);
+    setIsCodingModeOpen(sessionCodeOnly);
     startSession(nextConfig);
   };
 
@@ -415,11 +1297,201 @@ export default function CodeBonaIDEPage() {
     }
   };
 
+  // Session Pause / Resume also pause / resume the typing run, so
+  // the typist and the session timer stay in step.
+  const handlePauseSession = () => {
+    if (typingRunState === "typing") handlePauseTyping();
+    // Save what has been typed so far before pausing.
+    flushSaveSoon();
+    pauseSession();
+  };
+  const handleResumeSession = () => {
+    typingStopRef.current = false;
+    if (typingRunState === "paused") handleResumeTyping();
+    resumeSession();
+  };
+
+  // Work/rest break: pause typing cleanly at the current event
+  // boundary instead of letting the timer kill it mid-file. The
+  // plan and event index are preserved in refs, so when the break
+  // ends typing resumes exactly where it left off — no character
+  // is lost and no file is restarted. A deliberate user pause is
+  // tracked separately (userPausedRef) so the break handler never
+  // clears it. The break itself is NOT deferred: a 15,000-char
+  // file takes ~50 minutes at Fast, and deferring every break
+  // until the file finishes would blow past the work intervals
+  // entirely. Pausing at the boundary and resuming after the rest
+  // is the safer choice, and the resume state is saved on break
+  // entry too, so even a reload during a break recovers.
+  useEffect(() => {
+    // State updates are deferred to a microtask so the effect only
+    // schedules them instead of setting state synchronously during
+    // render (see the same pattern elsewhere in this file).
+    if (status === "break") {
+      if (typingRunState === "typing") {
+        typingPausedRef.current = true;
+        breakPausedRef.current = true;
+        queueMicrotask(() => setTypingRunState("paused"));
+        appendTerminal(
+          "Break — typing paused at a safe point; it resumes automatically when the break ends.",
+          "info"
+        );
+      }
+      persistTypingResume();
+      queueMicrotask(() => flushSaveSoon());
+    } else if (status === "working" && breakPausedRef.current) {
+      breakPausedRef.current = false;
+      if (!userPausedRef.current) {
+        typingPausedRef.current = false;
+        queueMicrotask(() => setTypingRunState("typing"));
+        appendTerminal(
+          "Break over — typing resumed where it left off.",
+          "info"
+        );
+      }
+    }
+    // Runs only on status changes by design.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  // ---- Resume an interrupted session -------------------------------
+  // After a reload / tab close / network drop mid-file, the resume
+  // banner (rendered below, in the normal workspace only) offers
+  // to continue exactly where typing stopped. The full file content
+  // is regenerated from the library recipe; the saved text must be
+  // a prefix of it, otherwise the file is retyped from scratch.
+  const handleResumeInterrupted = useCallback(async () => {
+    const saved = loadTypingResume();
+    if (!saved) {
+      setResumeState(null);
+      return;
+    }
+    // Refresh the task history first, like a fresh session start:
+    // the record may have changed since the page loaded.
+    const freshHistory = await loadTaskHistory();
+    completedTaskIdsRef.current = freshHistory.completedIds;
+    setCompletedTaskIds(freshHistory.completedIds);
+    setTaskCycle(freshHistory.cycle);
+
+    const steps = findLibrarySteps(saved.task, saved.codingLength);
+    const step = steps.find((s) => s.filePath === saved.filePath);
+    if (!step) {
+      appendTerminal(
+        `Could not find the interrupted file ${saved.filePath} in the library — starting a fresh session instead.`,
+        "stderr"
+      );
+      clearTypingResume();
+      setResumeState(null);
+      setIsConfigOpen(true);
+      return;
+    }
+    const savedFile = findFileByPath(files, saved.filePath)?.content ?? "";
+    // Only resume from the saved text when it is a prefix of the
+    // regenerated file. If it was edited elsewhere and no longer
+    // matches, retype from scratch rather than corrupting text.
+    const resumeFrom =
+      savedFile.length > 0 && step.content.startsWith(savedFile)
+        ? savedFile
+        : "";
+
+    // Seed the typing loop with a plan for the remaining suffix
+    // only: the finished text is still exactly the full file.
+    const resumeStep = {
+      id: step.id,
+      taskTitle: `${step.title} (${step.filePath})`,
+      action: "create" as const,
+      filePath: step.filePath,
+      language: step.language,
+      code: step.content,
+      recipeId: step.recipeId,
+    };
+    planRef.current = {
+      tasks: [
+        {
+          id: step.id,
+          title: `${step.title} (${step.filePath})`,
+          status: "in_progress",
+          filePath: step.filePath,
+        },
+      ],
+      steps: [resumeStep],
+    };
+    stepIndexRef.current = 0;
+    charIndexRef.current = resumeFrom.length;
+    typingPlanRef.current = planHumanTyping(
+      step.content.slice(resumeFrom.length),
+      typingSpeedRef.current
+    );
+    typingPlanStepIdRef.current = step.id;
+    typingEventIndexRef.current = 0;
+    typedSoFarRef.current = resumeFrom;
+    typingStopRef.current = false;
+    typingPausedRef.current = false;
+    userPausedRef.current = false;
+    breakPausedRef.current = false;
+
+    setFiles((prev) =>
+      upsertFileInTree(prev, step.filePath, resumeFrom, step.language)
+    );
+    setSelectedPath(step.filePath);
+    setAiEditingPath(step.filePath);
+    setTasks(planRef.current.tasks);
+    setCurrentTaskTitle(`${step.title} (${step.filePath})`);
+    setTypingRunState(humanModeRef.current ? "typing" : "idle");
+    setShowPanels(false);
+    setShowTerminal(true);
+
+    // The interruption is now live again: clear the stored resume
+    // state (it is re-saved throttled as typing continues) and
+    // start a fresh timer with the saved durations.
+    clearTypingResume();
+    setResumeState(null);
+    appendTerminal(
+      `↻ Resumed coding from ${resumeFrom.length}/${step.content.length} chars in ${step.filePath} — no text lost, nothing retyped.`,
+      "success"
+    );
+    appendActivity(
+      `Resumed coding ${step.filePath}`,
+      "system",
+      `${resumeFrom.length} of ${step.content.length} characters were already typed`
+    );
+    const sessionCodeOnly = saved.codeOnlyMode;
+    setCodeOnlyMode(sessionCodeOnly);
+    codeOnlyModeRef.current = sessionCodeOnly;
+    setIsCodingModeOpen(sessionCodeOnly);
+    startSession({
+      task: saved.task,
+      totalDurationMinutes: saved.totalDurationMinutes,
+      workIntervalMinutes: saved.workIntervalMinutes,
+      restIntervalMinutes: saved.restIntervalMinutes,
+      codingLength: saved.codingLength,
+      codeOnlyMode: sessionCodeOnly,
+      keepAliveEnabled: keepAliveEnabledRef.current,
+    });
+  }, [files, startSession]);
+  const handleDiscardResume = useCallback(() => {
+    clearTypingResume();
+    setResumeState(null);
+  }, []);
+
   const handleStopSession = () => {
+    typingAbortControllerRef.current?.abort();
+    typingStopRef.current = true;
+    typingPausedRef.current = false;
+    userPausedRef.current = false;
+    breakPausedRef.current = false;
+    setTypingRunState("idle");
     setAiEditingPath(null);
     setShowPanels(true);
+    // A deliberate stop is a finished session, not an interruption:
+    // no resume offer after it.
+    clearTypingResume();
+    setResumeState(null);
     appendTerminal("Session stopped by user.", "stderr");
     appendActivity("Session stopped", "system");
+    // Flush before the status flips to idle (idle skips saving),
+    // and once more after the final activity lands.
+    flushSaveSoon();
     stopSession();
   };
 
@@ -433,44 +1505,75 @@ export default function CodeBonaIDEPage() {
     appendActivity(`Uploaded & retyping ${filePath}`, "create", "A-to-Z retype");
   };
 
-  // Retype uploaded file from A to Z at realistic human typing speed
+  // Retype an uploaded file from A to Z, key by key, through the
+  // keyboard-automation layer. Human Mode on (default) types it like
+  // a person; off applies it instantly. The final text is always
+  // exactly the uploaded content.
   useEffect(() => {
     if (!uploadJob) return;
-    let index = 0;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
+    const job = uploadJob;
+    const controller = new AbortController();
+    typingAbortControllerRef.current = controller;
+    typingStopRef.current = false;
+    typingPausedRef.current = false;
+    setTypingRunState(humanModeRef.current ? "typing" : "idle");
+    setAiEditingPath(job.filePath);
 
-    const tickUpload = () => {
-      if (cancelled) return;
-      const { chunkSize, delayMs } = computeTypingTick(
-        uploadJob.content,
-        index,
-        typingSpeedRef.current
-      );
-      const nextIndex = Math.min(uploadJob.content.length, index + chunkSize);
-      const partial = uploadJob.content.slice(0, nextIndex);
-
-      setAiEditingPath(uploadJob.filePath);
-      setFiles((prev) =>
-        upsertFileInTree(prev, uploadJob.filePath, partial, uploadJob.language)
-      );
-      index = nextIndex;
-
-      if (nextIndex >= uploadJob.content.length) {
-        setAiEditingPath(null);
-        setUploadJob(null);
-        appendTerminal(`✓ Finished retyping ${uploadJob.filePath}`, "success");
-        return;
+    const run = async () => {
+      if (!humanModeRef.current) {
+        setFiles((prev) =>
+          upsertFileInTree(prev, job.filePath, job.content, job.language)
+        );
+      } else {
+        const driver = getKeyboardDriver();
+        await executeKeyboardScript(
+          [...buildKeyboardScriptForText(job.content), { kind: "save" }],
+          driver,
+          {
+            speed: typingSpeedRef.current,
+            signal: controller.signal,
+            isPaused: () => typingPausedRef.current,
+            onTypedText: (typedSoFar) => {
+              setFiles((prev) =>
+                upsertFileInTree(prev, job.filePath, typedSoFar, job.language)
+              );
+            },
+            onStep: (step) => {
+              // Log only the interesting keys, not every character.
+              if (step.key === "Enter" || step.key === "Backspace" || step.key === "Ctrl+S") {
+                setLastKeyboardAction(step.label);
+              }
+            },
+          }
+        );
+        driver.save();
+        bridgeRef.current?.sendKey("save");
       }
-      timeoutId = setTimeout(tickUpload, delayMs);
+      if (controller.signal.aborted) {
+        appendTerminal(`Typing stopped — partial ${job.filePath} kept.`, "info");
+      } else {
+        appendTerminal(`✓ Finished retyping ${job.filePath}`, "success");
+        appendTypingActivity(`Finished retyping ${job.filePath}`, "Ctrl+S — Save");
+        // Trailing save with the exact finished file.
+        void saveWorkspaceNow({
+          files: upsertFileInTree(
+            sessionSnapshotRef.current.files,
+            job.filePath,
+            job.content,
+            job.language
+          ),
+        });
+      }
+      setAiEditingPath(null);
+      setTypingRunState("idle");
+      setUploadJob(null);
     };
 
-    timeoutId = setTimeout(tickUpload, 120);
+    run();
     return () => {
-      cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
+      controller.abort();
     };
-  }, [uploadJob]);
+  }, [uploadJob, saveWorkspaceNow, appendTypingActivity]);
 
   // Log exact completion message when session timer reaches 0.
   // Deferred to a microtask so the effect only schedules the update
@@ -492,11 +1595,18 @@ export default function CodeBonaIDEPage() {
         "Coding session completed. Your selected coding time has ended.",
         "system"
       );
+      // The session timer finished: this is a completed session,
+      // not an interruption, so no resume offer afterwards.
+      clearTypingResume();
+      setResumeState(null);
+      // Final save: the timer reaching zero used to leave the
+      // server-side state stale for the same debounce reason.
+      void saveWorkspaceNow();
     });
     return () => {
       cancelled = true;
     };
-  }, [status]);
+  }, [status, saveWorkspaceNow]);
   useEffect(() => {
     if (status !== "working") {
       // Clear the AI-editing highlight once typing stops; deferred so the
@@ -555,14 +1665,55 @@ export default function CodeBonaIDEPage() {
           ) {
             setAiEditingPath(step.filePath);
             setSelectedPath(step.filePath);
-            setFiles((prev) =>
-              upsertFileInTree(
-                prev,
-                step.filePath,
-                step.content,
-                step.language || "typescript"
-              )
-            );
+            // Live mode used to paste the whole step instantly. In
+            // Human Mode (default) it now types the step key by key
+            // through the keyboard-automation layer, exactly like the
+            // Demo/Library modes; with Human Mode off it still applies
+            // instantly. Either way the final text is identical.
+            if (!humanModeRef.current) {
+              setFiles((prev) =>
+                upsertFileInTree(
+                  prev,
+                  step.filePath,
+                  step.content,
+                  step.language || "typescript"
+                )
+              );
+            } else {
+              setTypingRunState("typing");
+              const liveController = new AbortController();
+              typingAbortControllerRef.current = liveController;
+              typingStopRef.current = false;
+              await executeKeyboardScript(
+                [...buildKeyboardScriptForText(step.content), { kind: "save" }],
+                getKeyboardDriver(),
+                {
+                  speed: typingSpeedRef.current,
+                  signal: liveController.signal,
+                  isPaused: () => typingPausedRef.current,
+                  onTypedText: (typedSoFar) => {
+                    setFiles((prev) =>
+                      upsertFileInTree(
+                        prev,
+                        step.filePath,
+                        typedSoFar,
+                        step.language || "typescript"
+                      )
+                    );
+                  },
+                  onStep: (kbdStep) => {
+                    if (
+                      kbdStep.key === "Enter" ||
+                      kbdStep.key === "Backspace" ||
+                      kbdStep.key === "Ctrl+S"
+                    ) {
+                      setLastKeyboardAction(kbdStep.label);
+                    }
+                  },
+                }
+              );
+              setTypingRunState("idle");
+            }
             appendActivity(
               `${step.action === "create" ? "Created" : "Edited"} ${step.filePath}`,
               step.action === "create" ? "create" : "edit",
@@ -602,6 +1753,9 @@ export default function CodeBonaIDEPage() {
             "stderr"
           );
         } finally {
+          // Save the step's result (or partial result) before the
+          // next live step starts.
+          void saveWorkspaceNow();
           liveInFlightRef.current = false;
         }
       };
@@ -620,9 +1774,53 @@ export default function CodeBonaIDEPage() {
       const currentStep = steps[stepIndexRef.current];
 
       if (!currentStep) {
+        // "Stop after current file" (off by default): when it is on,
+        // the session ends cleanly here instead of auto-selecting
+        // the next task and typing indefinitely.
+        if (stopAfterCurrentFileRef.current) {
+          setAiEditingPath(null);
+          setCurrentTaskTitle("Stopped after current file");
+          appendTerminal("✓ Stopped after the current file, as requested.", "success");
+          appendActivity("Stopped after current file", "system");
+          flushSaveSoon();
+          stopSessionRef.current();
+          return;
+        }
         // Automatically select the next unused coding task while the coding timer is active
-        const nextAuto = pickNextLibraryTask();
-        const nextSteps = findLibrarySteps(nextAuto.taskDescription);
+        let nextAuto = pickNextLibraryTask(completedTaskIdsRef.current);
+        if (!nextAuto) {
+          // Every library task has been done once: start a new cycle
+          // (marked clearly) and pick from the full library again,
+          // instead of silently repeating a task.
+          const nextCycle = taskCycleRef.current + 1;
+          taskCycleRef.current = nextCycle;
+          setTaskCycle(nextCycle);
+          completedTaskIdsRef.current = [];
+          setCompletedTaskIds([]);
+          void resetTaskCycle();
+          appendTerminal(
+            `↻ Starting task cycle ${nextCycle} — all library tasks are complete.`,
+            "info"
+          );
+          appendActivity(
+            `Starting task cycle ${nextCycle}`,
+            "system",
+            "Every library task has been done once"
+          );
+          nextAuto = pickNextLibraryTask([]);
+        }
+        if (!nextAuto) {
+          // No usable recipes at all.
+          setAiEditingPath(null);
+          setCurrentTaskTitle("All tasks completed");
+          appendTerminal("✓ All planned coding tasks completed.", "success");
+          appendActivity("Completed all planned coding tasks", "system");
+          return;
+        }
+        const nextSteps = findLibrarySteps(
+          nextAuto.taskDescription,
+          codingLengthRef.current
+        );
 
         if (nextSteps.length > 0) {
           const newSteps = nextSteps.map((m) => ({
@@ -632,6 +1830,7 @@ export default function CodeBonaIDEPage() {
             filePath: m.filePath,
             language: m.language,
             code: m.content,
+            recipeId: m.recipeId,
           }));
           planRef.current.steps.push(...newSteps);
           setTasks((prev) => [
@@ -668,23 +1867,78 @@ export default function CodeBonaIDEPage() {
 
       if (currentStep.filePath && currentStep.code) {
         const fullCode = currentStep.code;
-        const { chunkSize, delayMs } = computeTypingTick(
-          fullCode,
-          charIndexRef.current,
-          typingSpeedRef.current
-        );
-        const nextCharIndex = Math.min(
-          fullCode.length,
-          charIndexRef.current + chunkSize
-        );
-        const newChunk = fullCode.slice(charIndexRef.current, nextCharIndex);
-        const partialCode = fullCode.slice(0, nextCharIndex);
 
-        if (charIndexRef.current === 0) {
-          bridgeRef.current?.sendOpen(currentStep.filePath);
-        }
-        if (newChunk) {
-          bridgeRef.current?.sendType(newChunk);
+        // Human Mode (default): consume one planned typing event —
+        // a character, or a Backspace fixing a typo — per tick. The
+        // plan is built once per file, so Pause / Stop never lose
+        // the typist's place, and the finished text is exactly
+        // `fullCode`. Human Mode off: apply the whole file instantly,
+        // as the app did before.
+        let partialCode: string;
+        let delayMs = 0;
+        let isDone = false;
+        if (!humanModeRef.current) {
+          partialCode = fullCode;
+          isDone = true;
+        } else {
+          if (
+            typingPlanRef.current === null ||
+            typingPlanStepIdRef.current !== currentStep.id
+          ) {
+            typingPlanRef.current = planHumanTyping(
+              fullCode,
+              typingSpeedRef.current
+            );
+            typingPlanStepIdRef.current = currentStep.id;
+            typingEventIndexRef.current = 0;
+            typedSoFarRef.current = "";
+          }
+          if (typingPausedRef.current) {
+            timeoutId = setTimeout(tickDemo, 200);
+            return;
+          }
+          if (typingStopRef.current) return;
+
+          const plan = typingPlanRef.current;
+          const event = plan[typingEventIndexRef.current];
+          if (!event) {
+            partialCode = fullCode;
+            isDone = true;
+          } else {
+            const isFirstEvent = typingEventIndexRef.current === 0;
+            typedSoFarRef.current = applyHumanTypingEvent(
+              typedSoFarRef.current,
+              event
+            );
+            partialCode = typedSoFarRef.current;
+            typingEventIndexRef.current += 1;
+            delayMs = event.delayMs;
+            isDone = typingEventIndexRef.current >= plan.length;
+
+            const driver = getKeyboardDriver();
+            if (isFirstEvent) {
+              bridgeRef.current?.sendOpen(currentStep.filePath);
+              driver.focus();
+              setTypingRunState("typing");
+            }
+            if (event.kind === "char") {
+              bridgeRef.current?.sendType(event.char);
+              driver.typeChar(event.char);
+              if (event.char === "\n") setLastKeyboardAction("Enter");
+            } else {
+              driver.backspace();
+              setLastKeyboardAction("Backspace — fix typo");
+              appendTypingActivity(
+                "Backspace — fixed a typo",
+                currentStep.filePath
+              );
+            }
+            const cursorLines = partialCode.split("\n");
+            driver.moveCursor(
+              cursorLines.length,
+              (cursorLines[cursorLines.length - 1]?.length ?? 0) + 1
+            );
+          }
         }
 
         setAiEditingPath(currentStep.filePath);
@@ -698,9 +1952,25 @@ export default function CodeBonaIDEPage() {
           )
         );
 
-        charIndexRef.current = nextCharIndex;
+        charIndexRef.current = partialCode.length;
+        // Keep-alive resume state, throttled (at most every 2s):
+        // a reload now offers to continue from this exact point.
+        persistTypingResumeThrottledRef.current();
 
-        if (nextCharIndex >= fullCode.length) {
+        if (isDone) {
+          // Finished typing this file — Ctrl+S, like a user would.
+          if (humanModeRef.current) {
+            getKeyboardDriver().save();
+            bridgeRef.current?.sendKey("save");
+            setTypingRunState("idle");
+            typingPlanRef.current = null;
+            typingPlanStepIdRef.current = null;
+            typedSoFarRef.current = "";
+            appendTypingActivity(
+              "Ctrl+S — Save",
+              currentStep.filePath
+            );
+          }
           if (currentStep.previewHtml) {
             setPreviewHtml(currentStep.previewHtml);
           }
@@ -727,12 +1997,64 @@ export default function CodeBonaIDEPage() {
             currentStep.action === "create" ? "create" : "edit",
             currentStep.taskTitle
           );
+          // Record library tasks as done so the agent never picks
+          // the same task twice in a cycle (persisted server-side).
+          // Only when this is the LAST step for that recipe: in
+          // Full mode a task has several files, and marking it done
+          // after the first file would let it be picked again while
+          // its remaining files were never typed.
+          if (
+            currentStep.recipeId &&
+            isLastStepForRecipeId(
+              planRef.current.steps,
+              stepIndexRef.current,
+              currentStep.recipeId
+            )
+          ) {
+            recordCompletedTask(currentStep.recipeId);
+          }
           setTasks((prev) =>
             prev.map((t) =>
               t.id === currentStep.id ? { ...t, status: "completed" } : t
             )
           );
           setAiEditingPath(null);
+          // Trailing save on file completion, with the exact finished
+          // file (the state snapshot may still lag one tick behind).
+          void saveWorkspaceNow({
+            files: upsertFileInTree(
+              sessionSnapshotRef.current.files,
+              currentStep.filePath,
+              fullCode,
+              currentStep.language ?? "typescript"
+            ),
+          });
+          // Second flush a moment later so the saved activities also
+          // include the "Created …" entry appended above.
+          window.setTimeout(() => void saveWorkspaceNow(), 300);
+          // This file is done: its resume state is stale now (the
+          // next file has not started typing yet). The next file
+          // re-saves a fresh resume state as it types.
+          clearTypingResume();
+          setResumeState(null);
+          // "Stop after current file": stop cleanly now that this
+          // file is complete and saved, instead of scheduling the
+          // next file. Default off, so existing behaviour is
+          // preserved unless the user turns it on.
+          if (stopAfterCurrentFileRef.current) {
+            setCurrentTaskTitle("Stopped after current file");
+            appendTerminal(
+              "✓ Stopped after the current file, as requested.",
+              "success"
+            );
+            appendActivity(
+              "Stopped after current file",
+              "system",
+              currentStep.filePath
+            );
+            stopSessionRef.current();
+            return;
+          }
           stepIndexRef.current += 1;
           charIndexRef.current = 0;
           timeoutId = setTimeout(tickDemo, 450);
@@ -767,15 +2089,24 @@ export default function CodeBonaIDEPage() {
       cancelled = true;
       if (timeoutId) clearTimeout(timeoutId);
     };
-  }, [status]);
+  }, [status, saveWorkspaceNow, flushSaveSoon, recordCompletedTask, appendTypingActivity]);
 
   const activeFile = useMemo(
     () => findFileByPath(files, selectedPath),
     [files, selectedPath]
   );
 
+  // Code-only mode is active while a session is coding and the
+  // fullscreen code view is open: the normal workspace chrome
+  // (TopBar, panels, terminal, editor header, status bar) is not
+  // rendered at all, so the visible screen — and the DOM — holds
+  // only code. Esc closes the fullscreen view and brings it back.
+  const codeOnlyActive = isCodingModeOpen && codeOnlyMode;
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#07070b] text-zinc-100 overflow-hidden">
+    <div className="h-screen w-full flex flex-col bg-[#07070b] text-zinc-100 overflow-hidden">
+      {!codeOnlyActive && (
+      <>
       <TopBar
         agentMode={agentMode}
         status={status}
@@ -799,10 +2130,50 @@ export default function CodeBonaIDEPage() {
             router.push("/login");
           }}
           onOpenConfig={() => setIsConfigOpen(true)}
-        onPause={pauseSession}
-        onResume={resumeSession}
+        onPause={handlePauseSession}
+        onResume={handleResumeSession}
         onStop={handleStopSession}
+        keepAliveEnabled={keepAliveEnabled}
+        keepAliveState={keepAliveState}
+        lastHeartbeatAt={lastHeartbeatAt}
+        keepAliveNowMs={keepAliveNowMs}
       />
+
+      {/* Resume an interrupted session — shown in the normal
+          workspace only (never in code-only mode, where no words
+          are on screen), and only while idle: a reload / tab close
+          / network drop mid-file leaves a resume state behind, and
+          this offers to continue exactly where typing stopped —
+          no text lost, nothing retyped. */}
+      {resumeState && status === "idle" && (
+        <div
+          role="alert"
+          className="mx-3 mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <p className="text-sm text-emerald-100">
+            <strong>Coding was interrupted.</strong>{" "}
+            {resumeState.filePath} —{" "}
+            {resumeState.typedLength.toLocaleString()} characters were
+            already typed. Resume from exactly where it stopped?
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleResumeInterrupted()}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
+            >
+              Resume coding
+            </button>
+            <button
+              type="button"
+              onClick={handleDiscardResume}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Panel Switcher */}
       <div className="lg:hidden flex border-b border-zinc-800 bg-[#0b0c12]">
@@ -891,6 +2262,33 @@ export default function CodeBonaIDEPage() {
               onUploadFile={handleUploadFile}
               isFocused={isEditorFocused}
               onToggleFocus={() => setIsEditorFocused((v) => !v)}
+              humanModeEnabled={humanModeEnabled}
+              onToggleHumanMode={handleToggleHumanMode}
+              typingDisplay={typingDisplay}
+              onToggleTypingDisplay={handleToggleTypingDisplay}
+              stopAfterCurrentFile={stopAfterCurrentFile}
+              onToggleStopAfterCurrentFile={handleToggleStopAfterCurrentFile}
+              typingRunState={typingRunState}
+              onPauseTyping={handlePauseTyping}
+              onResumeTyping={handleResumeTyping}
+              onStopTyping={handleStopTyping}
+              lastKeyboardAction={lastKeyboardAction}
+              codeOnlyMode={codeOnlyMode}
+              isSessionActive={
+                status === "working" || status === "break" || status === "paused"
+              }
+              codeOnlyActive={codeOnlyActive}
+              onEnterCodeOnly={() => setIsCodingModeOpen(true)}
+              onEditorMount={(editor) => {
+                editorRef.current = editor;
+                keyboardDriverInstanceRef.current = createKeyboardDriver(
+                  keyboardDriverRef.current,
+                  editor
+                );
+                keyboardDriverInstanceIdRef.current =
+                  keyboardDriverRef.current;
+                keyboardDriverInstanceEditorRef.current = editor;
+              }}
             />
           </div>
           {showTerminal && !isEditorFocused && (
@@ -943,27 +2341,46 @@ export default function CodeBonaIDEPage() {
               tasks={tasks}
               activities={activities}
               previewHtml={previewHtml}
+              libraryTasks={libraryTasks}
+              taskCycle={taskCycle}
             />
           </div>
         )}
       </main>
+      </>
+      )}
 
       <SessionConfigModal
         key={isConfigOpen ? "open" : "closed"}
         isOpen={isConfigOpen}
         agentMode={agentMode}
         agentReason={agentReason}
-        initialConfig={config}
+        // The persisted coding length lives in this page (restored
+        // from localStorage on load); the hook's config only learns
+        // it once a session starts, so merge it here — otherwise a
+        // reload would always show Long in the modal.
+        initialConfig={{ ...config, codingLength, codeOnlyMode, keepAliveEnabled, keyboardDriver }}
         isRunning={status === "working" || status === "break" || status === "paused"}
         onClose={() => setIsConfigOpen(false)}
         onStart={handleStartSession}
       />
 
       <FullScreenCodingMode
+        // Remount on every open, so the editor-mounted / load-timeout
+        // state inside is fresh per session instead of stale from
+        // the previous one.
+        key={isCodingModeOpen ? "code-only-open" : "code-only-closed"}
         isOpen={isCodingModeOpen}
         language={activeFile?.language ?? "typescript"}
         content={activeFile?.content ?? ""}
         isAiEditing={aiEditingPath === selectedPath}
+        typingSpeed={typingSpeed}
+        typingDisplay={typingDisplay}
+        codeOnly={codeOnlyMode}
+        typingRunState={typingRunState}
+        onPauseTyping={handlePauseTyping}
+        onResumeTyping={handleResumeTyping}
+        onStopTyping={handleStopTyping}
         onExit={() => setIsCodingModeOpen(false)}
       />
     </div>

@@ -39,11 +39,16 @@ export async function POST(req: NextRequest) {
     const stateFile = getUserStateFile(user.id);
     await fs.mkdir(path.dirname(stateFile), { recursive: true });
     const savedAt = new Date().toISOString();
+    // Atomic write: write to a temp file and rename, so a concurrent
+    // GET can never read a half-written state file (which used to
+    // surface as a torn/empty read mid-typing).
+    const tmpFile = `${stateFile}.tmp-${process.pid}-${Date.now()}`;
     await fs.writeFile(
-      stateFile,
+      tmpFile,
       JSON.stringify({ ...body, userId: user.id, savedAt }, null, 2),
       "utf-8"
     );
+    await fs.rename(tmpFile, stateFile);
     return NextResponse.json({ ok: true, savedAt });
   } catch (err) {
     return NextResponse.json(

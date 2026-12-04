@@ -109,6 +109,10 @@ export interface DemoStep {
   command?: string;
   commandOutput?: string[];
   previewHtml?: string;
+  /** Library recipe this step came from, if any — used to record
+      the task as done in the persistent task history. Demo-plan
+      steps have no recipeId and are never recorded. */
+  recipeId?: string;
 }
 
 export function buildDemoPlan(userTask: string): {
