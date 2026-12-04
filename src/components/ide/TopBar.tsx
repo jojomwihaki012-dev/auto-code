@@ -41,6 +41,8 @@ interface TopBarProps {
   userEmail?: string | null;
   userRole?: string | null;
   saveStatus?: "idle" | "saving" | "saved";
+  /** Epoch ms of the last successful auto-save, for the "Saved HH:MM" label. */
+  lastSavedAt?: number | null;
   onLogout?: () => void;
   onOpenConfig: () => void;
   onPause: () => void;
@@ -105,6 +107,7 @@ export function TopBar({
   userEmail,
   userRole,
   saveStatus,
+  lastSavedAt,
   onLogout,
   onOpenConfig,
   onPause,
@@ -162,6 +165,39 @@ export function TopBar({
 
   const isActiveCoding =
     status === "working" || status === "break" || status === "paused";
+
+  // Auto-save indicator, shared by both headers below: the compact
+  // header shown while a session is coding and the full header
+  // shown when idle. It used to live only in the full header, so
+  // during a session — exactly when auto-save matters — nothing
+  // ever said "Saved".
+  const saveIndicator = (
+    <>
+      {saveStatus === "saving" && (
+        <span className="text-[11px] font-mono text-zinc-400">
+          Saving…
+        </span>
+      )}
+      {saveStatus === "saved" && (
+        <span
+          className="text-[11px] font-mono text-emerald-400"
+          title={
+            lastSavedAt
+              ? `Last auto-save at ${new Date(lastSavedAt).toLocaleTimeString()}`
+              : "Workspace saved"
+          }
+        >
+          Saved
+          {lastSavedAt
+            ? ` ${new Date(lastSavedAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}`
+            : ""}
+        </span>
+      )}
+    </>
+  );
 
   if (isActiveCoding) {
     return (
@@ -247,6 +283,7 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {saveIndicator}
           <button
             type="button"
             onClick={onTogglePanels}
@@ -417,16 +454,7 @@ export function TopBar({
             </span>
           </button>
 
-          {saveStatus === "saving" && (
-            <span className="text-[11px] font-mono text-zinc-400">
-              Saving...
-            </span>
-          )}
-          {saveStatus === "saved" && (
-            <span className="text-[11px] font-mono text-emerald-400">
-              Saved
-            </span>
-          )}
+          {saveIndicator}
 
           {userEmail && (
             <div className="relative">

@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "prebuild": "node scripts/copy-monaco.mjs",
+    "postinstall": "node scripts/copy-monaco.mjs",
     "start": "next start",
     "lint": "eslint"
   },
@@ -13,6 +15,7 @@
     "@monaco-editor/react": "^4.7.0",
     "jszip": "^3.10.2",
     "lucide-react": "^1.85.0",
+    "monaco-editor": "^0.52.2",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"

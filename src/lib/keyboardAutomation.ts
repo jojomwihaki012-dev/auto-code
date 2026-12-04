@@ -193,6 +193,8 @@ export interface MonacoLikeEditor {
     handlerId: string,
     payload?: unknown
   ) => void;
+  /** The editor's root DOM node, for dispatching real key events. */
+  getDomNode?: () => HTMLElement | null;
 }
 
 /**
@@ -264,7 +266,18 @@ export class MonacoKeyboardDriver implements KeyboardDriver {
 
   save(): void {
     try {
-      this.editor?.trigger?.("keyboard", "editor.action.save", {});
+      // Standalone Monaco has no "editor.action.save" command — the
+      // old editor.trigger() call for it only logged a console
+      // error ("command 'editor.action.save' not found"). Dispatch
+      // a real Ctrl+S key event to the editor's input area instead,
+      // the way a user presses it. The real save is the workspace
+      // auto-save (see saveWorkspaceNow in the workspace page).
+      const target = this.editor
+        ?.getDomNode?.()
+        ?.querySelector("textarea.inputarea") as HTMLElement | null;
+      if (target) {
+        pressKeyOnTarget(target, keySpecForCtrl("s"), { ctrlKey: true });
+      }
     } catch {
       // Ignore — the workspace autosaves the file state separately.
     }

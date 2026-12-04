@@ -73,6 +73,21 @@ import {
 import { RightPanel } from "@/components/ide/RightPanel";
 import { TerminalPanel } from "@/components/ide/TerminalPanel";
 import { FullScreenCodingMode } from "@/components/ide/FullScreenCodingMode";
+import { LiveProgressBar } from "@/components/ide/LiveProgressBar";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "@/components/ide/CommandPalette";
+import { ShortcutsHelp } from "@/components/ide/ShortcutsHelp";
+import { FileSearch, type SearchableFile } from "@/components/ide/FileSearch";
+import {
+  SessionSummary,
+  type SessionSummaryData,
+} from "@/components/ide/SessionSummary";
+import {
+  estimateSecondsRemaining,
+  type LiveProgress,
+} from "@/lib/sessionProgress";
 
 const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
 <html>
@@ -252,6 +267,30 @@ export default function CodeBonaIDEPage() {
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
     "idle"
   );
+  // Epoch ms of the last successful auto-save (shown next to "Saved"
+  // in the TopBar so it is clear the workspace really was saved, and when).
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  // Productivity overlays (normal workspace only — never rendered
+  // in code-only mode): command palette, shortcuts sheet, file
+  // search, and the session summary shown when a session ends.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [fileSearchOpen, setFileSearchOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryData, setSummaryData] = useState<SessionSummaryData | null>(
+    null
+  );
+  // Session productivity stats: what this session actually
+  // produced. Reset on start, counted as files finish typing.
+  const [sessionStats, setSessionStats] = useState({
+    filesDone: 0,
+    charsTyped: 0,
+    startedAt: 0,
+  });
+  const sessionStatsRef = useRef(sessionStats);
+  useEffect(() => {
+    sessionStatsRef.current = sessionStats;
+  }, [sessionStats]);
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const localDirHandleRef = useRef<LocalDirHandle | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState(false);
@@ -269,6 +308,32 @@ export default function CodeBonaIDEPage() {
   const [aiEditingPath, setAiEditingPath] = useState<string | null>(null);
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [currentTaskTitle, setCurrentTaskTitle] = useState<string | null>(null);
+  // Mirror of `tasks` for the summary opener, which runs from
+  // effects/handlers whose closures would otherwise be stale.
+  const tasksRef = useRef<AgentTask[]>([]);
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+  // Build and show the end-of-session summary from the stats
+  // collected while typing. A session that produced nothing shows
+  // no summary — there is nothing to summarise.
+  const openSessionSummary = useCallback(() => {
+    const stats = sessionStatsRef.current;
+    if (stats.filesDone === 0 && stats.charsTyped === 0) return;
+    const completed = tasksRef.current.filter(
+      (t) => t.status === "completed"
+    );
+    setSummaryData({
+      filesDone: stats.filesDone,
+      charsTyped: stats.charsTyped,
+      tasksDone: completed.length,
+      elapsedSeconds: stats.startedAt
+        ? Math.max(0, Math.floor((Date.now() - stats.startedAt) / 1000))
+        : 0,
+      taskTitle: completed[completed.length - 1]?.title ?? null,
+    });
+    setSummaryOpen(true);
+  }, []);
   // Persistent task history (server-side, see src/lib/taskHistory.ts):
   // which library tasks the agent has already done, and which cycle
   // we are on. The agent never picks a done task until every task
@@ -457,6 +522,7 @@ export default function CodeBonaIDEPage() {
           });
           if (res.ok) {
             setSaveStatus("saved");
+            setLastSavedAt(Date.now());
             lastSaveAtRef.current = Date.now();
             saveDirtyRef.current = false;
           }
@@ -1249,6 +1315,10 @@ export default function CodeBonaIDEPage() {
     setShowPanels(false);
     setShowTerminal(true);
     setIsCodingModeOpen(sessionCodeOnly);
+    // Fresh session stats for the summary shown when it ends.
+    setSessionStats({ filesDone: 0, charsTyped: 0, startedAt: Date.now() });
+    setSummaryData(null);
+    setSummaryOpen(false);
     startSession(nextConfig);
   };
 
@@ -1493,6 +1563,10 @@ export default function CodeBonaIDEPage() {
     // and once more after the final activity lands.
     flushSaveSoon();
     stopSession();
+    // Show what the session produced, if it produced anything.
+    if (sessionStatsRef.current.filesDone > 0) {
+      window.setTimeout(() => openSessionSummary(), 0);
+    }
   };
 
   const handleUploadFile = (fileName: string, content: string) => {
@@ -1602,11 +1676,13 @@ export default function CodeBonaIDEPage() {
       // Final save: the timer reaching zero used to leave the
       // server-side state stale for the same debounce reason.
       void saveWorkspaceNow();
+      // Show what the session produced.
+      openSessionSummary();
     });
     return () => {
       cancelled = true;
     };
-  }, [status, saveWorkspaceNow]);
+  }, [status, saveWorkspaceNow, openSessionSummary]);
   useEffect(() => {
     if (status !== "working") {
       // Clear the AI-editing highlight once typing stops; deferred so the
@@ -1714,6 +1790,12 @@ export default function CodeBonaIDEPage() {
               );
               setTypingRunState("idle");
             }
+            // Session stats for the end-of-session summary.
+            setSessionStats((prev) => ({
+              ...prev,
+              filesDone: prev.filesDone + 1,
+              charsTyped: prev.charsTyped + step.content.length,
+            }));
             appendActivity(
               `${step.action === "create" ? "Created" : "Edited"} ${step.filePath}`,
               step.action === "create" ? "create" : "edit",
@@ -2003,6 +2085,13 @@ export default function CodeBonaIDEPage() {
           // Full mode a task has several files, and marking it done
           // after the first file would let it be picked again while
           // its remaining files were never typed.
+          // Session stats for the end-of-session summary: this
+          // file finished typing, exactly `fullCode` long.
+          setSessionStats((prev) => ({
+            ...prev,
+            filesDone: prev.filesDone + 1,
+            charsTyped: prev.charsTyped + fullCode.length,
+          }));
           if (
             currentStep.recipeId &&
             isLastStepForRecipeId(
@@ -2096,6 +2185,275 @@ export default function CodeBonaIDEPage() {
     [files, selectedPath]
   );
 
+  // ---- Live progress ---------------------------------------------
+  // Derived from the typing plan + the files state (which updates
+  // on every keystroke, so this recomputes as typing progresses):
+  // current step, characters typed / total, ETA at the current
+  // human-typing speed, and the next queued steps. Live mode has
+  // no planned total, so it shows characters typed and an
+  // indeterminate bar instead of a percentage.
+  const liveProgress: LiveProgress | null = useMemo(() => {
+    if (status !== "working" && status !== "break" && status !== "paused") {
+      return null;
+    }
+    const paused = typingRunState === "paused" || status === "paused";
+    if (agentMode === "live") {
+      if (!currentTaskTitle) return null;
+      const file = aiEditingPath
+        ? findFileByPath(files, aiEditingPath)
+        : null;
+      return {
+        mode: "Live",
+        stepTitle: currentTaskTitle,
+        filePath: aiEditingPath,
+        stepIndex: null,
+        totalSteps: null,
+        typedChars: file?.content?.length ?? 0,
+        totalChars: null,
+        stepPercent: null,
+        etaSeconds: 0,
+        queue: tasks
+          .filter((t) => t.status === "pending")
+          .slice(0, 3)
+          .map((t) => t.title),
+        paused,
+        onBreak: status === "break",
+      };
+    }
+    const steps = planRef.current.steps;
+    const step = steps[stepIndexRef.current];
+    if (!step) return null;
+    const total = step.code?.length ?? 0;
+    const file = step.filePath
+      ? findFileByPath(files, step.filePath)
+      : null;
+    const typed =
+      typingRunState === "typing" && typedSoFarRef.current.length > 0
+        ? typedSoFarRef.current.length
+        : file?.content?.length ?? 0;
+    return {
+      mode: agentMode === "demo" ? "Demo" : "Library",
+      stepTitle: step.taskTitle,
+      filePath: step.filePath ?? null,
+      stepIndex: stepIndexRef.current + 1,
+      totalSteps: steps.length,
+      typedChars: typed,
+      totalChars: total,
+      stepPercent:
+        total > 0 ? Math.min(100, (typed / total) * 100) : 0,
+      etaSeconds: estimateSecondsRemaining(
+        Math.max(0, total - typed),
+        typingSpeed,
+        humanModeEnabled
+      ),
+      queue: steps
+        .slice(stepIndexRef.current + 1, stepIndexRef.current + 4)
+        .map((s) => s.taskTitle),
+      paused,
+      onBreak: status === "break",
+    };
+  }, [
+    status,
+    typingRunState,
+    agentMode,
+    currentTaskTitle,
+    aiEditingPath,
+    files,
+    tasks,
+    typingSpeed,
+    humanModeEnabled,
+  ]);
+
+  // Flat file list for the quick switcher (Ctrl/Cmd+P).
+  const searchableFiles: SearchableFile[] = useMemo(() => {
+    const out: SearchableFile[] = [];
+    const walk = (nodes: FileNode[]) => {
+      for (const n of nodes) {
+        if (n.type === "file") {
+          out.push({ path: n.path, language: n.language ?? "typescript" });
+        }
+        if (n.children) walk(n.children);
+      }
+    };
+    walk(files);
+    return out;
+  }, [files]);
+
+  // Global productivity shortcuts. They never fire while the user
+  // is typing in an input, textarea, or the Monaco editor itself
+  // (Ctrl+K is a Monaco chord prefix there), so the editor keeps
+  // its own keys.
+  useEffect(() => {
+    const isEditableTarget = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || typeof el.closest !== "function") return false;
+      return !!el.closest(
+        "input, textarea, select, [contenteditable='true'], .monaco-editor"
+      );
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        if (isEditableTarget(e)) return;
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "p") {
+        if (isEditableTarget(e)) return;
+        e.preventDefault();
+        setFileSearchOpen(true);
+        return;
+      }
+      if (e.key === "?" && !mod && !e.altKey) {
+        if (isEditableTarget(e)) return;
+        setHelpOpen(true);
+        return;
+      }
+      if (e.key === "Escape") {
+        setPaletteOpen(false);
+        setFileSearchOpen(false);
+        setHelpOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Command palette actions, built from the live session state.
+  // A plain array (not useMemo): the handlers it closes over are
+  // plain functions recreated each render, and memoising on them
+  // would only produce exhaustive-deps warnings.
+  const paletteCommands: PaletteCommand[] = (() => {
+    const sessionActive =
+      status === "working" || status === "break" || status === "paused";
+    const cmds: PaletteCommand[] = [];
+    if (!sessionActive) {
+      cmds.push({
+        id: "start",
+        label: "Start coding session…",
+        group: "Session",
+        run: () => setIsConfigOpen(true),
+      });
+    } else {
+      if (status === "paused") {
+        cmds.push({
+          id: "resume-session",
+          label: "Resume session",
+          group: "Session",
+          run: handleResumeSession,
+        });
+      } else {
+        cmds.push({
+          id: "pause-session",
+          label: "Pause session",
+          group: "Session",
+          run: handlePauseSession,
+        });
+      }
+      cmds.push({
+        id: "stop-session",
+        label: "Stop session",
+        group: "Session",
+        run: handleStopSession,
+      });
+    }
+    if (typingRunState === "typing") {
+      cmds.push({
+        id: "pause-typing",
+        label: "Pause typing",
+        group: "Typing",
+        run: handlePauseTyping,
+      });
+    }
+    if (typingRunState === "paused") {
+      cmds.push({
+        id: "resume-typing",
+        label: "Resume typing",
+        group: "Typing",
+        run: handleResumeTyping,
+      });
+    }
+    if (typingRunState !== "idle") {
+      cmds.push({
+        id: "stop-typing",
+        label: "Stop typing this file",
+        group: "Typing",
+        run: handleStopTyping,
+      });
+    }
+    (["slow", "normal", "fast"] as TypingSpeed[]).forEach((s) => {
+      cmds.push({
+        id: `speed-${s}`,
+        label: `Typing speed: ${s === "slow" ? "Slow" : s === "normal" ? "Normal" : "Fast"}${
+          typingSpeed === s ? " (current)" : ""
+        }`,
+        group: "Typing",
+        run: () => setTypingSpeed(s),
+      });
+    });
+    cmds.push({
+      id: "toggle-human",
+      label: `Turn Human Mode ${humanModeEnabled ? "off" : "on"}`,
+      group: "Typing",
+      run: () => handleToggleHumanMode(!humanModeEnabled),
+    });
+    cmds.push({
+      id: "toggle-display",
+      label: `Typing indicators: show ${typingDisplay === "visible" ? "hidden" : "shown"}`,
+      group: "Typing",
+      run: () =>
+        handleToggleTypingDisplay(
+          typingDisplay === "visible" ? "invisible" : "visible"
+        ),
+    });
+    cmds.push({
+      id: "toggle-codeonly",
+      label: codeOnlyMode
+        ? "Turn code-only mode off"
+        : "Turn code-only mode on",
+      group: "View",
+      run: () => {
+        const next = !codeOnlyMode;
+        setCodeOnlyMode(next);
+        codeOnlyModeRef.current = next;
+      },
+    });
+    cmds.push({
+      id: "toggle-terminal",
+      label: `${showTerminal ? "Hide" : "Show"} terminal`,
+      group: "View",
+      run: () => setShowTerminal((v) => !v),
+    });
+    cmds.push({
+      id: "toggle-panels",
+      label: `${showPanels ? "Hide" : "Show"} side panels`,
+      group: "View",
+      run: () => setShowPanels((v) => !v),
+    });
+    cmds.push({
+      id: "toggle-focus",
+      label: `${isEditorFocused ? "Exit" : "Enter"} focus mode`,
+      group: "View",
+      run: () => setIsEditorFocused((v) => !v),
+    });
+    cmds.push({
+      id: "file-search",
+      label: "Search files…",
+      group: "Go to",
+      hint: "Ctrl P",
+      run: () => setFileSearchOpen(true),
+    });
+    cmds.push({
+      id: "shortcuts",
+      label: "Keyboard shortcuts",
+      group: "Go to",
+      hint: "?",
+      run: () => setHelpOpen(true),
+    });
+    return cmds;
+  })();
+
   // Code-only mode is active while a session is coding and the
   // fullscreen code view is open: the normal workspace chrome
   // (TopBar, panels, terminal, editor header, status bar) is not
@@ -2125,6 +2483,7 @@ export default function CodeBonaIDEPage() {
           userEmail={userEmail}
           userRole={userRole}
           saveStatus={saveStatus}
+          lastSavedAt={lastSavedAt}
           onLogout={async () => {
             await fetch("/api/auth/logout", { method: "POST" });
             router.push("/login");
@@ -2138,6 +2497,12 @@ export default function CodeBonaIDEPage() {
         lastHeartbeatAt={lastHeartbeatAt}
         keepAliveNowMs={keepAliveNowMs}
       />
+
+      {/* Live progress — normal workspace only, never in code-only
+          mode (this whole fragment is not rendered there): current
+          step, characters typed / total, ETA at the current speed,
+          and the queued steps. */}
+      {liveProgress && <LiveProgressBar progress={liveProgress} />}
 
       {/* Resume an interrupted session — shown in the normal
           workspace only (never in code-only mode, where no words
@@ -2347,6 +2712,32 @@ export default function CodeBonaIDEPage() {
           </div>
         )}
       </main>
+
+      {/* Productivity overlays — normal workspace only, never in
+          code-only mode (this fragment is not rendered there). */}
+      <CommandPalette
+        key={paletteOpen ? "palette-open" : "palette-closed"}
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
+      />
+      <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <FileSearch
+        key={fileSearchOpen ? "search-open" : "search-closed"}
+        open={fileSearchOpen}
+        files={searchableFiles}
+        onSelect={(path) => {
+          setSelectedPath(path);
+          setMobileTab("editor");
+        }}
+        onClose={() => setFileSearchOpen(false)}
+      />
+      <SessionSummary
+        open={summaryOpen}
+        summary={summaryData}
+        onClose={() => setSummaryOpen(false)}
+        onStartNew={() => setIsConfigOpen(true)}
+      />
       </>
       )}
 
