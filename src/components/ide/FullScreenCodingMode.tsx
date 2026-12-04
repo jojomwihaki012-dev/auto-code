@@ -30,6 +30,18 @@ export function FullScreenCodingMode({
 
   useEffect(() => {
     if (!isOpen) return;
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+    return () => {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     let clearTimer: ReturnType<typeof setTimeout> | null = null;
     const showSignal = (label: string) => {
       setDetectedInput(label);
