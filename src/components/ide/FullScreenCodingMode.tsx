@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Editor, { OnMount } from "@monaco-editor/react";
 
 interface FullScreenCodingModeProps {
@@ -21,6 +21,7 @@ export function FullScreenCodingMode({
   onExit,
 }: FullScreenCodingModeProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const [detectedInput, setDetectedInput] = useState<string | null>(null);
 
   const handleEditorMount: OnMount = (editor) => {
     editorRef.current = editor;
@@ -29,17 +30,84 @@ export function FullScreenCodingMode({
 
   useEffect(() => {
     if (!isOpen) return;
+    let wakeLock: WakeLockSentinel | null = null;
+
+    const requestWakeLock = async () => {
+      try {
+        if ("wakeLock" in navigator) {
+          wakeLock = await navigator.wakeLock.request("screen");
+        }
+      } catch {
+        // Ignore if browser/OS denies wake lock
+      }
+    };
+
+    requestWakeLock();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        requestWakeLock();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (wakeLock) {
+        wakeLock.release().catch(() => {});
+      }
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+    return () => {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let clearTimer: ReturnType<typeof setTimeout> | null = null;
+    const showSignal = (label: string) => {
+      setDetectedInput(label);
+      if (clearTimer) clearTimeout(clearTimer);
+      clearTimer = setTimeout(() => setDetectedInput(null), 900);
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onExit();
+        return;
       }
+      showSignal(`Keyboard: ${e.key === " " ? "Space" : e.key}`);
     };
+    const handleMouseDown = () => showSignal("Mouse: Click");
+    const handleMouseMove = () => showSignal("Mouse: Active");
+
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mousemove", handleMouseMove);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mousemove", handleMouseMove);
+      if (clearTimer) clearTimeout(clearTimer);
+    };
   }, [isOpen, onExit]);
 
   useEffect(() => {
     if (!isOpen || !isAiEditing || !content || !editorRef.current) return;
+    window.dispatchEvent(
+      new CustomEvent("codebona:typing-signal", {
+        detail: { isAiEditing: true, length: content.length },
+      })
+    );
     const lines = content.split("\n");
     const lineNumber = Math.max(1, lines.length);
     const column = Math.max(1, (lines[lines.length - 1]?.length ?? 0) + 1);
@@ -54,11 +122,6 @@ export function FullScreenCodingMode({
 
   return (
     <div className="fixed inset-0 z-50 h-dvh w-screen flex flex-col bg-[#1e1e1e] overflow-hidden m-0 p-0">
-      {stage && (
-        <div className="fixed bottom-2.5 right-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-cyan-300 border border-zinc-800/80 pointer-events-none">
-          Stage: {stage}
-        </div>
-      )}
       <button
         type="button"
         onClick={onExit}
