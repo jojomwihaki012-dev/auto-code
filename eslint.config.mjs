@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Self-hosted Monaco assets (copied from node_modules at build
+    // time by scripts/copy-monaco.mjs) — third-party, never linted.
+    "public/monaco/**",
   ]),
 ]);
 

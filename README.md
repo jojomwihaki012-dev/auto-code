@@ -356,5 +356,23 @@ Nothing in this branch is pushed or deployed — review it locally first.
   SendInput, macOS CGEvent design, explicit user permission and a
   signed native helper only). Synthetic events have
   `isTrusted: false` and cannot type into other apps.
+- Eighth follow-up on the same branch: self-hosted Monaco and
+  productivity. Monaco now comes from the `monaco-editor` npm
+  package, copied into `public/monaco/vs` at build time
+  (`scripts/copy-monaco.mjs`, run on `postinstall` / `prebuild`),
+  so the editor mounts with no external network — no CDN — and its
+  language workers load from the same origin
+  (`src/lib/monacoLoader.ts`). A Live progress bar shows the
+  current step, characters typed / total, ETA at the current speed
+  and the queued steps (normal workspace only, never code-only).
+  A command palette (Ctrl/Cmd+K), file search (Ctrl/Cmd+P) and a
+  shortcuts cheat sheet (?) cover start/pause/stop, speed,
+  code-only and file switching; the TopBar shows “Saved HH:MM”
+  (and “Saving…”) in both headers while a session runs; and a
+  session summary (files done, tasks done, time coding, characters
+  typed) appears when a session completes or is stopped. Production
+  now warns loudly when `AUTH_SECRET` is still the built-in dev
+  value: the server logs a warning on boot and the admin dashboard
+  shows a banner until a real secret is set.
 - No desktop exe was built in this change — see the Desktop / exe
   note above for what that follow-up needs.
