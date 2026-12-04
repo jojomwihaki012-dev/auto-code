@@ -21,7 +21,7 @@ export function FullScreenCodingMode({
   onExit,
 }: FullScreenCodingModeProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
-  const [detectedKey, setDetectedKey] = useState<string | null>(null);
+  const [detectedInput, setDetectedInput] = useState<string | null>(null);
 
   const handleEditorMount: OnMount = (editor) => {
     editorRef.current = editor;
@@ -31,25 +31,40 @@ export function FullScreenCodingMode({
   useEffect(() => {
     if (!isOpen) return;
     let clearTimer: ReturnType<typeof setTimeout> | null = null;
+    const showSignal = (label: string) => {
+      setDetectedInput(label);
+      if (clearTimer) clearTimeout(clearTimer);
+      clearTimer = setTimeout(() => setDetectedInput(null), 900);
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onExit();
         return;
       }
-      const label = e.key === " " ? "Space" : e.key;
-      setDetectedKey(label);
-      if (clearTimer) clearTimeout(clearTimer);
-      clearTimer = setTimeout(() => setDetectedKey(null), 900);
+      showSignal(`Keyboard: ${e.key === " " ? "Space" : e.key}`);
     };
+    const handleMouseDown = () => showSignal("Mouse: Click");
+    const handleMouseMove = () => showSignal("Mouse: Active");
+
     window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mousemove", handleMouseMove);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mousemove", handleMouseMove);
       if (clearTimer) clearTimeout(clearTimer);
     };
   }, [isOpen, onExit]);
 
   useEffect(() => {
     if (!isOpen || !isAiEditing || !content || !editorRef.current) return;
+    window.dispatchEvent(
+      new CustomEvent("codebona:typing-signal", {
+        detail: { isAiEditing: true, length: content.length },
+      })
+    );
     const lines = content.split("\n");
     const lineNumber = Math.max(1, lines.length);
     const column = Math.max(1, (lines[lines.length - 1]?.length ?? 0) + 1);
@@ -64,9 +79,9 @@ export function FullScreenCodingMode({
 
   return (
     <div className="fixed inset-0 z-50 h-dvh w-screen flex flex-col bg-[#1e1e1e] overflow-hidden m-0 p-0">
-      {detectedKey && (
+      {(detectedInput || isAiEditing) && (
         <div className="fixed bottom-2.5 left-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-purple-300 border border-zinc-800/80 pointer-events-none">
-          Keyboard: <kbd className="text-white">{detectedKey}</kbd>
+          {detectedInput || "Signal: AI Typing"}
         </div>
       )}
       {stage && (
