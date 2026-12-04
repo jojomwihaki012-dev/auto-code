@@ -12,6 +12,8 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { CustomerCare } from "@/components/CustomerCare";
+import { SiteNav } from "@/components/marketing/SiteNav";
+import { SiteFooter } from "@/components/marketing/SiteFooter";
 
 interface MeResponse {
   authenticated: boolean;
@@ -43,6 +45,7 @@ export default function PricingPage() {
   const [reference, setReference] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -75,49 +78,70 @@ export default function PricingPage() {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    const res = await fetch("/api/payments/mpesa/stk", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phoneNumber: phone }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      if (data.darajaConfigured === false) {
-        setShowManual(true);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/payments/mpesa/stk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber: phone }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (data.darajaConfigured === false) {
+          setShowManual(true);
+        }
+        setError(data.error || "Unable to initiate STK Push.");
+        return;
       }
-      setError(data.error || "Unable to initiate STK Push.");
-      return;
+      setReference(data.reference);
+      setPaymentState("pending");
+    } finally {
+      setSubmitting(false);
     }
-    setReference(data.reference);
-    setPaymentState("pending");
   };
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = await fetch("/api/payments/mpesa/manual", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phoneNumber: phone, mpesaReceipt: receipt }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "Submission failed.");
-      return;
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/payments/mpesa/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber: phone, mpesaReceipt: receipt }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Submission failed.");
+        return;
+      }
+      setReference(data.reference);
+      setPaymentState("manual_submitted");
+      setMessage(data.message);
+    } finally {
+      setSubmitting(false);
     }
-    setReference(data.reference);
-    setPaymentState("manual_submitted");
-    setMessage(data.message);
   };
 
   const price = me?.settings?.monthlyPriceKes ?? 1500;
 
   return (
-    <div className="min-h-screen bg-[#07070b] text-zinc-100 p-4 sm:p-8">
+    <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col">
+      <SiteNav />
+      <main className="flex-1 p-4 sm:p-8">
       <div className="max-w-4xl mx-auto">
+        <div className="mb-8 text-center sm:text-left">
+          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Simple pricing, <span className="gradient-text">paid with M-Pesa</span>
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+            Start free for 30 minutes. When you&apos;re ready for more, one
+            monthly payment unlocks 30 days of full access.
+          </p>
+        </div>
         <div className="flex items-center justify-between mb-8">
           <Link
-            href="/"
+            href="/workspace"
             className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition"
           >
             <ArrowLeft className="h-4 w-4" /> Back to Workspace
@@ -177,7 +201,7 @@ export default function PricingPage() {
               </ul>
             </div>
             <Link
-              href={me?.authenticated ? "/" : "/login"}
+              href={me?.authenticated ? "/workspace" : "/login"}
               className="mt-6 w-full py-2.5 rounded-xl text-center text-sm font-medium border border-zinc-700 hover:bg-zinc-800 text-zinc-200 transition"
             >
               {me?.authenticated ? "Go to Workspace" : "Create Free Account"}
@@ -215,7 +239,7 @@ export default function PricingPage() {
                 </p>
                 <p className="text-xs text-emerald-200">{message}</p>
                 <Link
-                  href="/"
+                  href="/workspace"
                   className="inline-block mt-2 px-4 py-2 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
                 >
                   Open Coding Workspace
@@ -231,20 +255,22 @@ export default function PricingPage() {
             ) : (
               <div className="mt-5 space-y-4">
                 {error && (
-                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                  <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
                     {error}
                   </div>
                 )}
 
                 <form onSubmit={handleStkPush} className="space-y-3">
-                  <label className="block text-xs text-zinc-400">
+                  <label htmlFor="mpesa-phone" className="block text-xs text-zinc-400">
                     Kenyan M-Pesa Phone Number
                   </label>
                   <div className="relative">
-                    <Smartphone className="h-4 w-4 text-zinc-500 absolute left-3 top-2.5" />
+                    <Smartphone className="h-4 w-4 text-zinc-500 absolute left-3 top-2.5" aria-hidden />
                     <input
+                      id="mpesa-phone"
                       type="tel"
                       required
+                      autoComplete="tel"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0712345678 or 254712345678"
@@ -253,9 +279,10 @@ export default function PricingPage() {
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-2.5 rounded-xl text-sm font-semibold bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white transition cursor-pointer"
+                    disabled={submitting}
+                    className="w-full py-2.5 rounded-xl text-sm font-semibold bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Pay KES {price.toLocaleString()} with M-Pesa
+                    {submitting ? "Sending STK Push…" : `Pay KES ${price.toLocaleString()} with M-Pesa`}
                   </button>
                 </form>
 
@@ -280,7 +307,11 @@ export default function PricingPage() {
                       ({me?.settings?.accountName || "CodeBona AI"}), then enter
                       your M-Pesa transaction code below:
                     </p>
+                    <label htmlFor="mpesa-receipt" className="block text-xs text-zinc-400">
+                      M-Pesa transaction code
+                    </label>
                     <input
+                      id="mpesa-receipt"
                       type="text"
                       required
                       value={receipt}
@@ -290,9 +321,10 @@ export default function PricingPage() {
                     />
                     <button
                       type="submit"
-                      className="w-full py-2 rounded-xl text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition cursor-pointer"
+                      disabled={submitting}
+                      className="w-full py-2 rounded-xl text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Submit M-Pesa Code for Verification
+                      {submitting ? "Submitting…" : "Submit M-Pesa Code for Verification"}
                     </button>
                   </form>
                 )}
@@ -304,7 +336,13 @@ export default function PricingPage() {
         <div className="mt-8">
           <CustomerCare />
         </div>
+        <p className="mt-6 text-center text-xs text-zinc-500">
+          Subscriptions activate only after verified payment. Questions about
+          billing? See the <Link href="/security#refunds" className="text-cyan-300 hover:underline">Subscription &amp; Refund Policy</Link>.
+        </p>
       </div>
+      </main>
+      <SiteFooter />
     </div>
   );
 }

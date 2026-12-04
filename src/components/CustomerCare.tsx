@@ -18,8 +18,8 @@ export function CustomerCare({ compact = false }: { compact?: boolean }) {
         compact ? "p-4" : "p-6"
       }`}
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0 flex-1 basis-56">
           <h3 className="text-sm font-semibold text-white">
             Customer Care &amp; Support
           </h3>
@@ -29,7 +29,7 @@ export function CustomerCare({ compact = false }: { compact?: boolean }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
           <a
             href={EMAIL_HREF}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition"

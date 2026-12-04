@@ -42,6 +42,16 @@ export function pickNextLibraryTask(): AutoSelectedTask {
   }
 
   const chosen = available[Math.floor(Math.random() * available.length)];
+  if (!chosen) {
+    // Defensive fallback if the library ever ships with no usable recipes.
+    return {
+      id: "readme-documentation",
+      title: "Project README",
+      filePath: "README.md",
+      taskDescription:
+        "Write a clear README.md for this project with setup, usage, and features.",
+    };
+  }
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(

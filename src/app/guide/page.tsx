@@ -1,9 +1,16 @@
-"use client";
-
 import React from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, Cpu, BookOpen } from "lucide-react";
+import { ArrowLeft, Cpu, BookOpen, ArrowRight } from "lucide-react";
 import { CustomerCare } from "@/components/CustomerCare";
+import { SiteNav } from "@/components/marketing/SiteNav";
+import { SiteFooter } from "@/components/marketing/SiteFooter";
+
+export const metadata: Metadata = {
+  title: "How to Use CodeBona AI",
+  description:
+    "Nine steps from creating an account to shipping your first project with CodeBona AI — free trial, autonomous coding sessions, and M-Pesa subscription.",
+};
 
 const STEPS = [
   {
@@ -55,11 +62,13 @@ const STEPS = [
 
 export default function GuidePage() {
   return (
-    <div className="min-h-screen bg-[#07070b] text-zinc-100 p-4 sm:p-8">
+    <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col">
+      <SiteNav />
+      <main className="flex-1 p-4 sm:p-8">
       <div className="max-w-4xl mx-auto space-y-8">
         <div className="flex items-center justify-between">
           <Link
-            href="/"
+            href="/workspace"
             className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition"
           >
             <ArrowLeft className="h-4 w-4" /> Back to Workspace
@@ -143,7 +152,19 @@ export default function GuidePage() {
         </section>
 
         <CustomerCare />
+
+        <div className="rounded-2xl border border-violet-500/30 bg-gradient-to-r from-violet-600/15 to-cyan-500/15 p-6 text-center">
+          <h2 className="text-lg font-bold text-white">Ready to build something?</h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            Create a free account — your 30-minute trial starts when you press Start Coding.
+          </p>
+          <Link href="/login?mode=register" className="btn-primary mt-4">
+            Create free account <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        </div>
       </div>
+      </main>
+      <SiteFooter />
     </div>
   );
 }

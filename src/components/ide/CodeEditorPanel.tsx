@@ -30,8 +30,32 @@ export function CodeEditorPanel({
 }: CodeEditorPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
-  const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
-  const [lastKey, setLastKey] = useState<string | null>(null);
+  const [editorMounted, setEditorMounted] = useState(false);
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+
+  // @monaco-editor/react loads Monaco from a CDN and shows its default
+  // "Loading..." forever if that request fails. After 15s without a mount,
+  // surface a visible error with a retry instead of a silent blank editor.
+  useEffect(() => {
+    if (editorMounted) return;
+    const t = setTimeout(() => setLoadTimedOut(true), 15000);
+    return () => clearTimeout(t);
+  }, [editorMounted]);
+
+  // Cursor position and last-typed key are derived from the content during
+  // render — no state updates inside effects are needed for them.
+  const lines = content.split("\n");
+  const cursorPos = {
+    line: Math.max(1, lines.length),
+    col: Math.max(1, (lines[lines.length - 1]?.length ?? 0) + 1),
+  };
+  const lastKey =
+    isAiEditing && content.length > 0
+      ? (() => {
+          const ch = content[content.length - 1];
+          return ch === "\n" ? "Enter" : ch === " " ? "Space" : ch === "\t" ? "Tab" : ch;
+        })()
+      : null;
 
   const speeds: { id: TypingSpeed; label: string }[] = [
     { id: "slow", label: "Slow" },
@@ -41,32 +65,22 @@ export function CodeEditorPanel({
 
   const handleEditorMount: OnMount = (editor) => {
     editorRef.current = editor;
+    setEditorMounted(true);
   };
 
-  // Move cursor smoothly & show keyboard-style typing feedback as code is typed
+  // Keep the Monaco cursor following the AI as code is typed. This only
+  // touches the external editor instance — it does not set React state.
   useEffect(() => {
-    const lines = content.split("\n");
-    const lineNumber = Math.max(1, lines.length);
-    const column = Math.max(1, (lines[lines.length - 1]?.length ?? 0) + 1);
-    setCursorPos({ line: lineNumber, col: column });
-
-    if (isAiEditing && content.length > 0) {
-      const ch = content[content.length - 1];
-      const keyLabel =
-        ch === "\n" ? "Enter" : ch === " " ? "Space" : ch === "\t" ? "Tab" : ch;
-      setLastKey(keyLabel);
-
-      if (editorRef.current) {
-        editorRef.current.setPosition({ lineNumber, column });
-        editorRef.current.revealPositionInCenterIfOutsideViewport({
-          lineNumber,
-          column,
-        });
-      }
-    } else if (!isAiEditing) {
-      setLastKey(null);
-    }
-  }, [content, isAiEditing]);
+    if (!isAiEditing || !editorRef.current) return;
+    editorRef.current.setPosition({
+      lineNumber: cursorPos.line,
+      column: cursorPos.col,
+    });
+    editorRef.current.revealPositionInCenterIfOutsideViewport({
+      lineNumber: cursorPos.line,
+      column: cursorPos.col,
+    });
+  }, [content, isAiEditing, cursorPos.line, cursorPos.col]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -152,7 +166,7 @@ export function CodeEditorPanel({
       </div>
 
       {/* Monaco Editor */}
-      <div className="flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0">
         <Editor
           height="100%"
           language={language}
@@ -173,6 +187,24 @@ export function CodeEditorPanel({
             cursorStyle: "line",
           }}
         />
+        {loadTimedOut && !editorMounted && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#07070b] px-6 text-center">
+            <p className="text-sm font-medium text-zinc-100">
+              The code editor failed to load.
+            </p>
+            <p className="max-w-sm text-xs leading-relaxed text-zinc-400">
+              The editor loads from an external CDN — check your internet
+              connection and try again. Your files and session are unaffected.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-lg bg-gradient-to-r from-purple-600 to-cyan-600 px-4 py-2 text-xs font-medium text-white transition hover:from-purple-500 hover:to-cyan-500 cursor-pointer"
+            >
+              Retry loading the editor
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Keyboard & Cursor Activity Bar */}

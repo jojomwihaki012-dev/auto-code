@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { X, Sparkles, Clock, Coffee, AlertCircle, RefreshCw } from "lucide-react";
 import { AgentMode, SessionConfig } from "@/types/agent";
 import {
@@ -56,12 +56,11 @@ export function SessionConfigModal({
     setSelectedProjectTitle(picked.title);
   };
 
-  useEffect(() => {
-    if (isOpen) {
-      selectNewAutoTask();
-    }
-  }, [isOpen]);
-
+  // NOTE: the task is intentionally NOT auto-picked when the modal opens.
+  // An earlier version replaced the user's task on every open; the parent
+  // remounts this modal (via `key`) when it opens so the fields start from
+  // the current session config, and "Choose Another Task" picks a new one
+  // only when the user asks for it.
   if (!isOpen) return null;
 
   const formatHoursMinutes = (mins: number) => {
@@ -83,7 +82,7 @@ export function SessionConfigModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-[#0f1017] shadow-2xl overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="Configure autonomous coding session" className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-[#0f1017] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800 bg-[#0b0c12]">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-cyan-400" />
@@ -92,7 +91,9 @@ export function SessionConfigModal({
             </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close session settings"
             className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
           >
             <X className="h-5 w-5" />

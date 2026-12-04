@@ -39,3 +39,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local runtime data (user accounts incl. password hashes, payments)
+/data/
+
+# generated per-user workspaces and agent output
+.codebona-workspace/
+
+# local visual QA screenshots
+/visual-check/

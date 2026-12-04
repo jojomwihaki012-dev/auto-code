@@ -116,6 +116,24 @@ export function useCodingSession(initialConfig?: Partial<SessionConfig>) {
     setCycleCount(1);
   }, [config]);
 
+  // Mirror the countdown values in a ref so the tick loop can read the
+  // latest numbers and compute transitions without calling setState
+  // inside another state's updater (impure updaters can run twice).
+  const countdownRef = useRef({
+    total: remainingTotalSeconds,
+    work: remainingWorkSeconds,
+    break: remainingBreakSeconds,
+    cycle: cycleCount,
+  });
+  useEffect(() => {
+    countdownRef.current = {
+      total: remainingTotalSeconds,
+      work: remainingWorkSeconds,
+      break: remainingBreakSeconds,
+      cycle: cycleCount,
+    };
+  }, [remainingTotalSeconds, remainingWorkSeconds, remainingBreakSeconds, cycleCount]);
+
   // Main timestamp-based tick loop (prevents drift when tab is backgrounded)
   const lastTickRef = useRef<number>(0);
 
@@ -127,37 +145,34 @@ export function useCodingSession(initialConfig?: Partial<SessionConfig>) {
       const now = Date.now();
       const deltaSec = Math.max(1, Math.floor((now - lastTickRef.current) / 1000));
       lastTickRef.current = now;
+      const current = countdownRef.current;
 
       if (status === "working") {
-        setRemainingTotalSeconds((prevTotal) => {
-          const nextTotal = Math.max(0, prevTotal - deltaSec);
-          if (nextTotal <= 0) {
-            setStatus("completed");
-            return 0;
-          }
-          return nextTotal;
-        });
-
-        setRemainingWorkSeconds((prevWork) => {
-          const nextWork = prevWork - deltaSec;
-          if (nextWork <= 0) {
-            setRemainingBreakSeconds(config.restIntervalMinutes * 60);
-            setStatus("break");
-            return config.workIntervalMinutes * 60;
-          }
-          return nextWork;
-        });
+        const nextTotal = Math.max(0, current.total - deltaSec);
+        setRemainingTotalSeconds(nextTotal);
+        if (nextTotal <= 0) {
+          setRemainingWorkSeconds(0);
+          setStatus("completed");
+          return;
+        }
+        const nextWork = current.work - deltaSec;
+        if (nextWork <= 0) {
+          setRemainingBreakSeconds(config.restIntervalMinutes * 60);
+          setRemainingWorkSeconds(config.workIntervalMinutes * 60);
+          setStatus("break");
+        } else {
+          setRemainingWorkSeconds(nextWork);
+        }
       } else if (status === "break") {
-        setRemainingBreakSeconds((prevBreak) => {
-          const nextBreak = prevBreak - deltaSec;
-          if (nextBreak <= 0) {
-            setCycleCount((c) => c + 1);
-            setRemainingWorkSeconds(config.workIntervalMinutes * 60);
-            setStatus("working");
-            return config.restIntervalMinutes * 60;
-          }
-          return nextBreak;
-        });
+        const nextBreak = current.break - deltaSec;
+        if (nextBreak <= 0) {
+          setCycleCount(current.cycle + 1);
+          setRemainingWorkSeconds(config.workIntervalMinutes * 60);
+          setRemainingBreakSeconds(config.restIntervalMinutes * 60);
+          setStatus("working");
+        } else {
+          setRemainingBreakSeconds(nextBreak);
+        }
       }
     }, 1000);
 

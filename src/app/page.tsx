@@ -1,958 +1,386 @@
-"use client";
-
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import React from "react";
+import type { Metadata } from "next";
+import Link from "next/link";
 import {
-  FolderTree,
+  ArrowRight,
+  Bot,
+  CheckCircle2,
+  Clock,
   Code2,
-  Activity,
-  Terminal as TerminalIcon,
+  Eye,
+  FolderSync,
+  GraduationCap,
+  Lightbulb,
+  MonitorPlay,
+  Rocket,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Timer,
+  Wallet,
+  Zap,
 } from "lucide-react";
-import { useCodingSession } from "@/hooks/useCodingSession";
-import {
-  INITIAL_FILES,
-  buildDemoPlan,
-  findFileByPath,
-  upsertFileInTree,
-} from "@/lib/demoAgent";
-import { findLibrarySteps, pickNextLibraryTask } from "@/lib/libraryAgent";
-import {
-  LocalDirHandle,
-  isLocalFolderSyncSupported,
-  pickLocalFolder,
-  writeFileToLocalFolder,
-} from "@/lib/localFolderSync";
-import { VSCodeBridgeClient } from "@/lib/vscodeBridge";
-import {
-  ActivityEvent,
-  AgentMode,
-  AgentTask,
-  FileNode,
-  SessionConfig,
-  TerminalLine,
-  TypingSpeed,
-} from "@/types/agent";
-import { TopBar } from "@/components/ide/TopBar";
-import { SessionConfigModal } from "@/components/ide/SessionConfigModal";
-import { FileExplorer } from "@/components/ide/FileExplorer";
-import { CodeEditorPanel } from "@/components/ide/CodeEditorPanel";
-import { RightPanel } from "@/components/ide/RightPanel";
-import { TerminalPanel } from "@/components/ide/TerminalPanel";
-import { FullScreenCodingMode } from "@/components/ide/FullScreenCodingMode";
+import { SiteNav } from "@/components/marketing/SiteNav";
+import { SiteFooter } from "@/components/marketing/SiteFooter";
+import { IdePreview } from "@/components/marketing/IdePreview";
 
-const DEFAULT_PREVIEW_HTML = `<!DOCTYPE html>
-<html>
-<head>
-<style>
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #07070b; color: #a1a1aa; display: flex; align-items: center; justify-content: center; height: 100vh; text-align: center; padding: 24px; box-sizing: border-box; }
-  .box { max-width: 340px; border: 1px solid #27272a; background: #0b0c12; border-radius: 14px; padding: 24px; }
-  h2 { color: #f4f4f5; font-size: 16px; margin: 0 0 8px; }
-  p { font-size: 13px; margin: 0; line-height: 1.5; }
-</style>
-</head>
-<body>
-  <div class="box">
-    <h2>Live Website Preview</h2>
-    <p>Start an autonomous coding session to watch your application render here in real time.</p>
-  </div>
-</body>
-</html>`;
+export const metadata: Metadata = {
+  title: "CodeBona AI — Autonomous Coding Workspace",
+  description:
+    "Describe what you want to build and let CodeBona AI plan it, write the code, run it, and preview it live. Start with a 30-minute free trial — KES 1,500/month after that, payable with M-Pesa.",
+};
 
-function detectLanguage(fileName: string): string {
-  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-  const map: Record<string, string> = {
-    ts: "typescript",
-    tsx: "typescript",
-    js: "javascript",
-    jsx: "javascript",
-    py: "python",
-    html: "html",
-    css: "css",
-    json: "json",
-    md: "markdown",
-    yml: "yaml",
-    yaml: "yaml",
-    sh: "shell",
-  };
-  return map[ext] || "plaintext";
-}
+const FEATURES = [
+  {
+    icon: Bot,
+    title: "Autonomous coding agent",
+    desc: "Describe your project in plain language. The agent plans the build, writes files step by step, and keeps working through your task list.",
+  },
+  {
+    icon: MonitorPlay,
+    title: "Live website preview",
+    desc: "Every change renders in a live browser preview — desktop and mobile — so you see the app as it's being built, not after.",
+  },
+  {
+    icon: Timer,
+    title: "Timed work & rest sessions",
+    desc: "Focused coding intervals with scheduled breaks (60 minutes of work, 3 minutes of rest by default). Sessions from 90 minutes to 10 hours.",
+  },
+  {
+    icon: FolderSync,
+    title: "VS Code Bridge & folder sync",
+    desc: "Sync generated files to a folder on your own computer and watch VS Code update live, or connect the VS Code WebSocket bridge.",
+  },
+  {
+    icon: Code2,
+    title: "Real editor, real files",
+    desc: "A full Monaco code editor, file explorer, and terminal. Your work autosaves to your account and exports as a .zip any time.",
+  },
+  {
+    icon: Wallet,
+    title: "M-Pesa payments",
+    desc: "Pay the KES 1,500 monthly subscription with M-Pesa STK Push, or submit a Paybill/Till receipt manually for admin verification.",
+  },
+];
 
-function nowTime(): string {
-  return new Date().toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
+const STEPS = [
+  {
+    n: "01",
+    icon: Lightbulb,
+    title: "Describe your project",
+    desc: "Create an account, then tell CodeBona AI what website or app you want — a landing page, dashboard, store, or something else entirely.",
+  },
+  {
+    n: "02",
+    icon: Rocket,
+    title: "Start a coding session",
+    desc: "Pick a duration and work/rest intervals, then press Start Coding. The agent picks the first task and begins writing code immediately.",
+  },
+  {
+    n: "03",
+    icon: Eye,
+    title: "Watch it take shape",
+    desc: "Follow the AI activity feed, terminal, and live preview as files are created, tested, and refined — then download your finished project.",
+  },
+];
 
-function computeTypingTick(
-  text: string,
-  index: number,
-  speed: TypingSpeed
-): { chunkSize: number; delayMs: number } {
-  const speedMultiplier =
-    speed === "slow" ? 1.8 : speed === "fast" ? 0.35 : 1.0;
+const MODES = [
+  {
+    badge: "Live Agent",
+    badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    title: "Live AI agent",
+    desc: "When a Gemini API key is configured on the server, the agent plans and writes real project files with the Gemini model, runs permitted commands, and saves progress.",
+  },
+  {
+    badge: "Library Agent",
+    badgeClass: "bg-violet-500/15 text-violet-300 border-violet-500/30",
+    title: "Library Agent — no API key needed",
+    desc: "Out of the box, CodeBona AI works from a built-in library of 23 coding recipes and 11 templates, matched to your task by keyword. It writes real files to your workspace.",
+  },
+  {
+    badge: "Demo Mode",
+    badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    title: "Demo Mode",
+    desc: "With no API key and no matching recipe, the workspace runs a simulated session so you can explore the editor, timer, and preview before committing.",
+  },
+];
 
-  // 1 character per tick for ~5 chars/sec at Normal
-  const chunkSize = 1;
-  const nextChar = text[index] ?? "";
+const FAQS = [
+  {
+    q: "What do I get in the 30-minute free trial?",
+    a: "Every new account gets one 30-minute free trial, starting the first time you click Start Coding. You get the full autonomous workspace — editor, terminal, live preview, VS Code sync, and project saving — for the whole 30 minutes.",
+  },
+  {
+    q: "How much does CodeBona AI cost after the trial?",
+    a: "KES 1,500 for 30 days of full access. You pay with M-Pesa: either an automatic STK Push to your phone, or a manual Paybill/Till payment whose receipt an admin verifies.",
+  },
+  {
+    q: "Do I need to know how to code?",
+    a: "No. You describe what you want in plain language and the agent writes the code. If you do know how to code, you can follow along in the editor, upload your own files for the agent to retype, and export everything as a .zip.",
+  },
+  {
+    q: "What can the agent build?",
+    a: "Websites and web apps are the focus — landing pages, dashboards, contact pages, FAQs, dark mode, tabs, modals, and more. The built-in library covers 23 recipes across HTML, CSS, JavaScript, TypeScript, React, Python, Java, SQL, and more, and the Live Agent can go further.",
+  },
+  {
+    q: "Is my code private?",
+    a: "Yes. Projects are saved per account in an isolated workspace, passwords are hashed with per-user salts, sessions use signed httpOnly cookies, and M-Pesa credentials never leave the server. See the Security & Privacy page for details.",
+  },
+  {
+    q: "What happens when my trial or subscription ends?",
+    a: "Coding sessions stop and you'll be asked to subscribe on the Pricing page. Your saved projects stay on your account, and access returns as soon as a payment is verified.",
+  },
+];
 
-  // Base delay calibrated for ~5 chars/sec at Normal (~180-220ms per char)
-  let delayMs = (180 + Math.random() * 40) * speedMultiplier;
-
-  if (nextChar === " ") {
-    delayMs += (40 + Math.random() * 50) * speedMultiplier;
-  } else if (nextChar === "\n") {
-    delayMs += (140 + Math.random() * 140) * speedMultiplier;
-  } else if (nextChar === "{" || nextChar === "}" || nextChar === ";") {
-    delayMs += (120 + Math.random() * 120) * speedMultiplier;
-  }
-
-  // Occasional brief "thinking" pause at line/statement boundaries
-  if ((nextChar === "\n" || nextChar === ";") && Math.random() < 0.05) {
-    delayMs += (300 + Math.random() * 350) * speedMultiplier;
-  }
-
-  return { chunkSize, delayMs: Math.round(delayMs) };
-}
-
-export default function CodeBonaIDEPage() {
-  const router = useRouter();
-  const {
-    status,
-    config,
-    remainingTotalSeconds,
-    remainingWorkSeconds,
-    remainingBreakSeconds,
-    progressPercent,
-    cycleCount,
-    startSession,
-    pauseSession,
-    resumeSession,
-    stopSession,
-  } = useCodingSession();
-
-  const [agentMode, setAgentMode] = useState<AgentMode>("demo");
-  const [agentReason, setAgentReason] = useState<string | undefined>(undefined);
-  const [typingSpeed, setTypingSpeed] = useState<TypingSpeed>("normal");
-  const [isEditorFocused, setIsEditorFocused] = useState(false);
-  const [showTerminal, setShowTerminal] = useState(true);
-  const [terminalHeight, setTerminalHeight] = useState(140);
-  const [showPanels, setShowPanels] = useState(true);
-  const [isCodingModeOpen, setIsCodingModeOpen] = useState(false);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [userRole, setUserRole] = useState<string | null>(null);
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
-    "idle"
-  );
-  const [localFolderName, setLocalFolderName] = useState<string | null>(null);
-  const localDirHandleRef = useRef<LocalDirHandle | null>(null);
-  const [bridgeConnected, setBridgeConnected] = useState(false);
-  const bridgeRef = useRef<VSCodeBridgeClient | null>(null);
-  const [uploadJob, setUploadJob] = useState<{
-    filePath: string;
-    language: string;
-    content: string;
-  } | null>(null);
-  const [isConfigOpen, setIsConfigOpen] = useState(false);
-  const [files, setFiles] = useState<FileNode[]>(INITIAL_FILES);
-  const [selectedPath, setSelectedPath] = useState<string>(
-    "src/components/App.tsx"
-  );
-  const [aiEditingPath, setAiEditingPath] = useState<string | null>(null);
-  const [tasks, setTasks] = useState<AgentTask[]>([]);
-  const [currentTaskTitle, setCurrentTaskTitle] = useState<string | null>(null);
-  const [activities, setActivities] = useState<ActivityEvent[]>([]);
-  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
-    {
-      id: "init-1",
-      text: "CodeBona AI Workspace initialized.",
-      type: "info",
-      timestamp: "--:--:--",
-    },
-    {
-      id: "init-2",
-      text: 'Click "Start Coding" to configure your task and session timer.',
-      type: "stdout",
-      timestamp: "--:--:--",
-    },
-  ]);
-  const [previewHtml, setPreviewHtml] = useState<string>(DEFAULT_PREVIEW_HTML);
-  const [mobileTab, setMobileTab] = useState<
-    "explorer" | "editor" | "activity" | "terminal"
-  >("editor");
-
-  // Demo step execution state
-  const stepIndexRef = useRef(0);
-  const charIndexRef = useRef(0);
-  const planRef = useRef(buildDemoPlan(config.task));
-  const liveInFlightRef = useRef(false);
-  const typingSpeedRef = useRef<TypingSpeed>(typingSpeed);
-  typingSpeedRef.current = typingSpeed;
-
-  // Check server-side AI agent availability & auth session
-  useEffect(() => {
-    fetch("/api/auth/me")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.authenticated) {
-          setUserEmail(data.user?.email ?? null);
-          setUserRole(data.user?.role ?? null);
-          if (
-            data.user?.accessStatus === "expired" ||
-            data.user?.accessStatus === "suspended"
-          ) {
-            router.push("/pricing");
-          }
-        }
-      })
-      .catch(() => {});
-
-    fetch("/api/agent/status")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.liveAvailable) {
-          setAgentMode("live");
-          setAgentReason(undefined);
-        } else if (data.libraryAvailable) {
-          setAgentMode("library");
-          setAgentReason(data.reason);
-        } else {
-          setAgentMode("demo");
-          setAgentReason(data.reason);
-        }
-      })
-      .catch(() => {
-        setAgentMode("demo");
-        setAgentReason("Unable to reach /api/agent/status.");
-      });
-
-    // Load saved project files & coding progress if present
-    fetch("/api/agent/workspace")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.exists && data.state) {
-          if (Array.isArray(data.state.files)) setFiles(data.state.files);
-          if (Array.isArray(data.state.tasks)) setTasks(data.state.tasks);
-          if (Array.isArray(data.state.activities))
-            setActivities(data.state.activities);
-          if (typeof data.state.previewHtml === "string")
-            setPreviewHtml(data.state.previewHtml);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Auto-save project files and coding progress when working
-  useEffect(() => {
-    if (status === "idle") return;
-    const timer = setTimeout(() => {
-      setSaveStatus("saving");
-      fetch("/api/agent/workspace", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          task: config.task,
-          files,
-          tasks,
-          activities: activities.slice(0, 30),
-          previewHtml,
-        }),
-      })
-        .then((r) => {
-          if (r.ok) setSaveStatus("saved");
-        })
-        .catch(() => {});
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [status, config.task, files, tasks, activities, previewHtml]);
-
-  const appendTerminal = (
-    text: string,
-    type: TerminalLine["type"] = "stdout"
-  ) => {
-    setTerminalLines((prev) => [
-      ...prev.slice(-150),
-      {
-        id: `term-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        text,
-        type,
-        timestamp: nowTime(),
-      },
-    ]);
-  };
-
-  const appendActivity = (
-    message: string,
-    type: ActivityEvent["type"],
-    detail?: string
-  ) => {
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        message,
-        detail,
-        type,
-        timestamp: nowTime(),
-      },
-      ...prev.slice(0, 49),
-    ]);
-  };
-
-  const handleStartSession = async (nextConfig: SessionConfig) => {
-    const trialRes = await fetch("/api/trial/start", { method: "POST" });
-    if (trialRes.status === 403) {
-      router.push("/pricing");
-      return;
-    }
-
-    const libraryMatches = findLibrarySteps(nextConfig.task);
-    const newPlan =
-      libraryMatches.length > 0
-        ? {
-            tasks: libraryMatches.map((m) => ({
-              id: m.id,
-              title: `${m.title} (${m.filePath})`,
-              status: "pending" as const,
-              filePath: m.filePath,
-            })),
-            steps: libraryMatches.map((m) => ({
-              id: m.id,
-              taskTitle: `${m.title} (${m.filePath})`,
-              action: "create" as const,
-              filePath: m.filePath,
-              language: m.language,
-              code: m.content,
-            })),
-          }
-        : { tasks: [], steps: [] };
-
-    planRef.current = newPlan;
-    stepIndexRef.current = 0;
-    charIndexRef.current = 0;
-
-    setFiles(INITIAL_FILES);
-    setSelectedPath("src/components/App.tsx");
-    setAiEditingPath(null);
-    setTasks(newPlan.tasks);
-    setCurrentTaskTitle(newPlan.steps[0]?.taskTitle ?? null);
-    setPreviewHtml(DEFAULT_PREVIEW_HTML);
-    setActivities([]);
-    appendTerminal(`$ codebona start --task "${nextConfig.task}"`, "command");
-
-    if (agentMode === "demo" && libraryMatches.length === 0) {
-      const msg =
-        "No suitable recipe found in codebona-library-agent.json for this task. Try keywords like landing, contact, faq, dark mode, tabs, modal, python, java, sql, test, or readme.";
-      appendTerminal(msg, "info");
-      appendActivity(msg, "system");
-    } else {
-      appendActivity(
-        agentMode === "live"
-          ? "Started live AI coding session"
-          : `Started Library Mode (${libraryMatches.length} matching recipes)`,
-        "system"
-      );
-    }
-
-    setShowPanels(false);
-    setShowTerminal(true);
-    setIsCodingModeOpen(true);
-    startSession(nextConfig);
-  };
-
-  const handleConnectLocalFolder = async () => {
-    if (!isLocalFolderSyncSupported()) {
-      appendTerminal(
-        "Local Folder Sync requires Chrome, Edge, or another browser supporting the File System Access API.",
-        "stderr"
-      );
-      return;
-    }
-    try {
-      const handle = await pickLocalFolder();
-      if (handle) {
-        localDirHandleRef.current = handle;
-        setLocalFolderName(handle.name);
-        appendTerminal(
-          `✓ Connected local folder "${handle.name}" for live VS Code sync.`,
-          "success"
-        );
-        appendActivity(`Connected local folder: ${handle.name}`, "system");
-      }
-    } catch {
-      // User cancelled picker
-    }
-  };
-
-  const handleToggleBridge = () => {
-    if (!bridgeRef.current) {
-      bridgeRef.current = new VSCodeBridgeClient((connected) => {
-        setBridgeConnected(connected);
-        if (connected) {
-          appendTerminal(
-            "✓ Connected to VS Code WebSocket Bridge (ws://127.0.0.1:4545).",
-            "success"
-          );
-          appendActivity("Connected to VS Code WebSocket Bridge", "system");
-        }
-      });
-    }
-    if (bridgeConnected) {
-      bridgeRef.current.disconnect();
-      appendTerminal("Disconnected from VS Code Bridge.", "info");
-    } else {
-      bridgeRef.current.connect();
-    }
-  };
-
-  const handleStopSession = () => {
-    setAiEditingPath(null);
-    setShowPanels(true);
-    appendTerminal("Session stopped by user.", "stderr");
-    appendActivity("Session stopped", "system");
-    stopSession();
-  };
-
-  const handleUploadFile = (fileName: string, content: string) => {
-    const filePath = `uploads/${fileName}`;
-    const language = detectLanguage(fileName);
-    setSelectedPath(filePath);
-    setFiles((prev) => upsertFileInTree(prev, filePath, "", language));
-    setUploadJob({ filePath, language, content });
-    appendTerminal(`$ codebona retype "${filePath}" (${content.length} chars)`, "command");
-    appendActivity(`Uploaded & retyping ${filePath}`, "create", "A-to-Z retype");
-  };
-
-  // Retype uploaded file from A to Z at realistic human typing speed
-  useEffect(() => {
-    if (!uploadJob) return;
-    let index = 0;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
-
-    const tickUpload = () => {
-      if (cancelled) return;
-      const { chunkSize, delayMs } = computeTypingTick(
-        uploadJob.content,
-        index,
-        typingSpeedRef.current
-      );
-      const nextIndex = Math.min(uploadJob.content.length, index + chunkSize);
-      const partial = uploadJob.content.slice(0, nextIndex);
-
-      setAiEditingPath(uploadJob.filePath);
-      setFiles((prev) =>
-        upsertFileInTree(prev, uploadJob.filePath, partial, uploadJob.language)
-      );
-      index = nextIndex;
-
-      if (nextIndex >= uploadJob.content.length) {
-        setAiEditingPath(null);
-        setUploadJob(null);
-        appendTerminal(`✓ Finished retyping ${uploadJob.filePath}`, "success");
-        return;
-      }
-      timeoutId = setTimeout(tickUpload, delayMs);
-    };
-
-    timeoutId = setTimeout(tickUpload, 120);
-    return () => {
-      cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [uploadJob]);
-
-  // Log exact completion message when session timer reaches 0
-  useEffect(() => {
-    if (status === "completed") {
-      setAiEditingPath(null);
-      setCurrentTaskTitle(
-        "Coding session completed. Your selected coding time has ended."
-      );
-      appendTerminal(
-        "✓ Coding session completed. Your selected coding time has ended.",
-        "success"
-      );
-      appendActivity(
-        "Coding session completed. Your selected coding time has ended.",
-        "system"
-      );
-    }
-  }, [status]);
-  useEffect(() => {
-    if (status !== "working") {
-      setAiEditingPath(null);
-      return;
-    }
-
-    if (agentMode === "live") {
-      const collectPaths = (nodes: FileNode[]): string[] =>
-        nodes.flatMap((n) =>
-          n.type === "file" ? [n.path] : collectPaths(n.children ?? [])
-        );
-
-      const runLiveStep = async () => {
-        if (liveInFlightRef.current) return;
-        liveInFlightRef.current = true;
-        try {
-          const completed = tasks
-            .filter((t) => t.status === "completed")
-            .map((t) => t.title);
-          const remaining = tasks
-            .filter((t) => t.status !== "completed")
-            .map((t) => t.title);
-
-          const res = await fetch("/api/agent/step", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              projectDescription: config.task,
-              filePaths: collectPaths(files),
-              completedTasks: completed,
-              remainingTasks: remaining,
-              cycleCount,
-            }),
-          });
-
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            appendTerminal(
-              errData.error || `Live agent step failed (${res.status})`,
-              "stderr"
-            );
-            return;
-          }
-
-          const { step } = await res.json();
-          setCurrentTaskTitle(step.taskTitle);
-
-          if (
-            (step.action === "create" || step.action === "edit") &&
-            step.filePath &&
-            typeof step.content === "string"
-          ) {
-            setAiEditingPath(step.filePath);
-            setSelectedPath(step.filePath);
-            setFiles((prev) =>
-              upsertFileInTree(
-                prev,
-                step.filePath,
-                step.content,
-                step.language || "typescript"
-              )
-            );
-            appendActivity(
-              `${step.action === "create" ? "Created" : "Edited"} ${step.filePath}`,
-              step.action === "create" ? "create" : "edit",
-              step.taskTitle
-            );
-          } else if (step.action === "command" && step.command) {
-            appendTerminal(`$ ${step.command}`, "command");
-            const cmdRes = await fetch("/api/agent/command", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ command: step.command }),
-            });
-            const cmdData = await cmdRes.json();
-            if (cmdData.stdout) appendTerminal(cmdData.stdout, "stdout");
-            if (cmdData.stderr) appendTerminal(cmdData.stderr, "stderr");
-            if (cmdData.error) appendTerminal(cmdData.error, "stderr");
-            appendActivity(step.taskTitle, "command", step.command);
-          }
-
-          if (step.previewHtml) {
-            setPreviewHtml(step.previewHtml);
-          }
-
-          setTasks((prev) => [
-            ...prev.filter((t) => t.title !== step.taskTitle),
-            {
-              id: `live-${Date.now()}`,
-              title: step.taskTitle,
-              status: "completed",
-              filePath: step.filePath,
-            },
-          ]);
-          setAiEditingPath(null);
-        } catch (err) {
-          appendTerminal(
-            err instanceof Error ? err.message : "Live agent error",
-            "stderr"
-          );
-        } finally {
-          liveInFlightRef.current = false;
-        }
-      };
-
-      runLiveStep();
-      const liveInterval = setInterval(runLiveStep, 6000);
-      return () => clearInterval(liveInterval);
-    }
-
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
-
-    const tickDemo = () => {
-      if (cancelled) return;
-      const { steps } = planRef.current;
-      const currentStep = steps[stepIndexRef.current];
-
-      if (!currentStep) {
-        // Automatically select the next unused coding task while the coding timer is active
-        const nextAuto = pickNextLibraryTask();
-        const nextSteps = findLibrarySteps(nextAuto.taskDescription);
-
-        if (nextSteps.length > 0) {
-          const newSteps = nextSteps.map((m) => ({
-            id: `${m.id}-${Date.now()}`,
-            taskTitle: `${m.title} (${m.filePath})`,
-            action: "create" as const,
-            filePath: m.filePath,
-            language: m.language,
-            code: m.content,
-          }));
-          planRef.current.steps.push(...newSteps);
-          setTasks((prev) => [
-            ...prev,
-            ...newSteps.map((s) => ({
-              id: s.id,
-              title: s.taskTitle,
-              status: "pending" as const,
-              filePath: s.filePath,
-            })),
-          ]);
-          appendTerminal(`→ Auto-selected next task: ${nextAuto.title}`, "info");
-          appendActivity(`Auto-selected next task: ${nextAuto.title}`, "system");
-          timeoutId = setTimeout(tickDemo, 400);
-          return;
-        }
-
-        setAiEditingPath(null);
-        setCurrentTaskTitle("All tasks completed");
-        appendTerminal("✓ All planned coding tasks completed.", "success");
-        appendActivity("Completed all planned coding tasks", "system");
-        return;
-      }
-
-      // Mark current task in_progress
-      setCurrentTaskTitle(currentStep.taskTitle);
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === currentStep.id && t.status === "pending"
-            ? { ...t, status: "in_progress" }
-            : t
-        )
-      );
-
-      if (currentStep.filePath && currentStep.code) {
-        const fullCode = currentStep.code;
-        const { chunkSize, delayMs } = computeTypingTick(
-          fullCode,
-          charIndexRef.current,
-          typingSpeedRef.current
-        );
-        const nextCharIndex = Math.min(
-          fullCode.length,
-          charIndexRef.current + chunkSize
-        );
-        const newChunk = fullCode.slice(charIndexRef.current, nextCharIndex);
-        const partialCode = fullCode.slice(0, nextCharIndex);
-
-        if (charIndexRef.current === 0) {
-          bridgeRef.current?.sendOpen(currentStep.filePath);
-        }
-        if (newChunk) {
-          bridgeRef.current?.sendType(newChunk);
-        }
-
-        setAiEditingPath(currentStep.filePath);
-        setSelectedPath(currentStep.filePath);
-        setFiles((prev) =>
-          upsertFileInTree(
-            prev,
-            currentStep.filePath!,
-            partialCode,
-            currentStep.language ?? "typescript"
-          )
-        );
-
-        charIndexRef.current = nextCharIndex;
-
-        if (nextCharIndex >= fullCode.length) {
-          if (currentStep.previewHtml) {
-            setPreviewHtml(currentStep.previewHtml);
-          }
-          // Persist actual file to .codebona-workspace/default on disk
-          fetch("/api/agent/library", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              filePath: currentStep.filePath,
-              content: fullCode,
-            }),
-          }).catch(() => {});
-
-          if (localDirHandleRef.current) {
-            writeFileToLocalFolder(
-              localDirHandleRef.current,
-              currentStep.filePath,
-              fullCode
-            ).catch(() => {});
-          }
-
-          appendActivity(
-            `${currentStep.action === "create" ? "Created" : "Updated"} ${currentStep.filePath}`,
-            currentStep.action === "create" ? "create" : "edit",
-            currentStep.taskTitle
-          );
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === currentStep.id ? { ...t, status: "completed" } : t
-            )
-          );
-          setAiEditingPath(null);
-          stepIndexRef.current += 1;
-          charIndexRef.current = 0;
-          timeoutId = setTimeout(tickDemo, 450);
-          return;
-        }
-
-        timeoutId = setTimeout(tickDemo, delayMs);
-      } else if (currentStep.command) {
-        appendTerminal(`$ ${currentStep.command}`, "command");
-        currentStep.commandOutput?.forEach((line) => {
-          appendTerminal(line, line.startsWith("✓") ? "success" : "stdout");
-        });
-        appendActivity(
-          currentStep.taskTitle,
-          currentStep.action === "test" ? "test" : "command",
-          currentStep.command
-        );
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === currentStep.id ? { ...t, status: "completed" } : t
-          )
-        );
-        stepIndexRef.current += 1;
-        charIndexRef.current = 0;
-        timeoutId = setTimeout(tickDemo, 700);
-      }
-    };
-
-    timeoutId = setTimeout(tickDemo, 150);
-
-    return () => {
-      cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [status]);
-
-  const activeFile = useMemo(
-    () => findFileByPath(files, selectedPath),
-    [files, selectedPath]
-  );
-
+export default function LandingPage() {
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#07070b] text-zinc-100 overflow-hidden">
-      <TopBar
-        agentMode={agentMode}
-        status={status}
-        remainingTotalSeconds={remainingTotalSeconds}
-        remainingWorkSeconds={remainingWorkSeconds}
-        remainingBreakSeconds={remainingBreakSeconds}
-        progressPercent={progressPercent}
-        cycleCount={cycleCount}
-        localFolderName={localFolderName}
-        onConnectLocalFolder={handleConnectLocalFolder}
-        bridgeConnected={bridgeConnected}
-        onToggleBridge={handleToggleBridge}
-        showTerminal={showTerminal}
-        onToggleTerminal={() => setShowTerminal((v) => !v)}
-          showPanels={showPanels}
-          onTogglePanels={() => setShowPanels((v) => !v)}
-          userEmail={userEmail}
-          userRole={userRole}
-          saveStatus={saveStatus}
-          onLogout={async () => {
-            await fetch("/api/auth/logout", { method: "POST" });
-            router.push("/login");
-          }}
-          onOpenConfig={() => setIsConfigOpen(true)}
-        onPause={pauseSession}
-        onResume={resumeSession}
-        onStop={handleStopSession}
-      />
+    <div className="min-h-screen bg-[#07070b] text-zinc-100 overflow-x-clip">
+      <SiteNav />
 
-      {/* Mobile Panel Switcher */}
-      <div className="lg:hidden flex border-b border-zinc-800 bg-[#0b0c12]">
-        {[
-          { id: "explorer", label: "Files", icon: FolderTree },
-          { id: "editor", label: "Editor", icon: Code2 },
-          { id: "activity", label: "AI & Preview", icon: Activity },
-          { id: "terminal", label: "Terminal", icon: TerminalIcon },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = mobileTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() =>
-                setMobileTab(
-                  tab.id as "explorer" | "editor" | "activity" | "terminal"
-                )
-              }
-              className={`flex-1 py-2 flex items-center justify-center gap-1.5 text-xs font-medium border-b-2 transition ${
-                active
-                  ? "border-cyan-400 text-cyan-300 bg-zinc-900/50"
-                  : "border-transparent text-zinc-400"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Main IDE Workspace */}
-      <main
-        className={`flex-1 min-h-0 flex flex-col ${
-          !showPanels || isEditorFocused
-            ? "lg:grid lg:grid-cols-1"
-            : "lg:grid lg:grid-cols-[240px_1fr_360px]"
-        }`}
-      >
-        {/* Left: File Explorer */}
-        {showPanels && !isEditorFocused && (
-          <div
-            className={`${
-              mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
-            } lg:block lg:min-h-0`}
-          >
-            <FileExplorer
-              files={files}
-              selectedPath={selectedPath}
-              aiEditingPath={aiEditingPath}
-              onSelectFile={(path) => {
-                setSelectedPath(path);
-                setMobileTab("editor");
-              }}
-            />
+      {/* ---------- Hero ---------- */}
+      <section className="hero-glow relative">
+        <div className="hero-grid absolute inset-0" aria-hidden />
+        <div className="relative mx-auto max-w-7xl px-4 pb-16 pt-16 sm:px-6 sm:pt-24 lg:px-8">
+          <div className="mx-auto max-w-3xl text-center">
+            <span className="eyebrow">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden />
+              Autonomous AI coding workspace
+            </span>
+            <h1 className="mt-6 text-4xl font-bold leading-[1.05] tracking-tight text-white sm:text-6xl">
+              Describe it.
+              <br />
+              <span className="gradient-text">Watch it get built.</span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
+              CodeBona AI plans your project, writes the code file by file,
+              runs it, and previews it live — in timed, focused sessions.
+              No setup, no API key required to start.
+            </p>
+            <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Link href="/login?mode=register" className="btn-primary w-full sm:w-auto">
+                Start your free 30-minute trial
+                <ArrowRight className="h-4 w-4" aria-hidden />
+              </Link>
+              <Link href="/workspace" className="btn-secondary w-full sm:w-auto">
+                Open the workspace
+              </Link>
+            </div>
+            <p className="mt-4 text-xs text-zinc-500">
+              No card required for the trial · KES 1,500/month after · Pay with M-Pesa
+            </p>
           </div>
-        )}
 
-        {/* Center: Code Editor + Resizable Bottom Terminal */}
-        <div
-          className={`${
-            !showPanels ||
-            isEditorFocused ||
-            mobileTab === "editor" ||
-            mobileTab === "terminal"
-              ? "flex-1 min-h-0 flex flex-col"
-              : "hidden"
-          } lg:flex lg:flex-col lg:min-h-0`}
-        >
-          <div
-            className={`${
-              showPanels && !isEditorFocused && mobileTab === "terminal"
-                ? "hidden lg:block"
-                : "flex-1"
-            } lg:flex-1 min-h-0`}
-          >
-            <CodeEditorPanel
-              filePath={activeFile?.path ?? selectedPath}
-              language={activeFile?.language ?? "typescript"}
-              content={activeFile?.content ?? ""}
-              isAiEditing={aiEditingPath === selectedPath}
-              typingSpeed={typingSpeed}
-              onChangeTypingSpeed={setTypingSpeed}
-              onUploadFile={handleUploadFile}
-              isFocused={isEditorFocused}
-              onToggleFocus={() => setIsEditorFocused((v) => !v)}
-            />
+          {/* Product preview */}
+          <div className="mx-auto mt-14 max-w-5xl">
+            <IdePreview />
+            <p className="mt-3 text-center text-xs text-zinc-500">
+              Illustrated preview of the workspace — editor, AI activity feed, and terminal.
+            </p>
           </div>
-          {showTerminal && !isEditorFocused && (
-            <>
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                title="Drag to resize terminal"
-                onMouseDown={(e) => {
-                  const startY = e.clientY;
-                  const startHeight = terminalHeight;
-                  const onMove = (ev: MouseEvent) => {
-                    const delta = startY - ev.clientY;
-                    setTerminalHeight(
-                      Math.min(420, Math.max(80, startHeight + delta))
-                    );
-                  };
-                  const onUp = () => {
-                    window.removeEventListener("mousemove", onMove);
-                    window.removeEventListener("mouseup", onUp);
-                  };
-                  window.addEventListener("mousemove", onMove);
-                  window.addEventListener("mouseup", onUp);
-                }}
-                className="hidden lg:block h-1 bg-zinc-900 hover:bg-cyan-500/50 cursor-row-resize transition-colors"
-              />
-              <div
-                style={{ height: `${terminalHeight}px` }}
-                className={`${
-                  mobileTab === "terminal" ? "flex-1 min-h-0" : "hidden lg:block"
-                } shrink-0`}
-              >
-                <TerminalPanel lines={terminalLines} />
+
+          {/* Stats — all factual, from the product itself */}
+          <dl className="mx-auto mt-14 grid max-w-4xl grid-cols-2 gap-4 lg:grid-cols-4">
+            {[
+              { value: "30 min", label: "Free trial on every new account" },
+              { value: "KES 1,500", label: "Per 30 days, via M-Pesa" },
+              { value: "23", label: "Coding recipes in the built-in library" },
+              { value: "90 min – 10 h", label: "Session lengths, your choice" },
+            ].map((stat) => (
+              <div key={stat.label} className="saas-card px-5 py-4 text-center">
+                <dt className="sr-only">{stat.label}</dt>
+                <dd className="text-2xl font-bold text-white">{stat.value}</dd>
+                <dd className="mt-1 text-xs leading-snug text-zinc-400">{stat.label}</dd>
               </div>
-            </>
-          )}
+            ))}
+          </dl>
         </div>
+      </section>
 
-        {/* Right: AI Activity & Website Preview */}
-        {showPanels && !isEditorFocused && (
-          <div
-            className={`${
-              mobileTab === "activity" ? "flex-1 min-h-0" : "hidden"
-            } lg:block lg:min-h-0`}
-          >
-            <RightPanel
-              agentMode={agentMode}
-              status={status}
-              currentTaskTitle={currentTaskTitle}
-              tasks={tasks}
-              activities={activities}
-              previewHtml={previewHtml}
-            />
+      {/* ---------- Built for ---------- */}
+      <section aria-label="Who CodeBona AI is for" className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">Built for</span>
+          {["Beginners", "Students", "Developers", "Entrepreneurs", "Small teams"].map((who) => (
+            <span key={who} className="rounded-full border border-zinc-800 bg-[#0f1017] px-3.5 py-1.5 text-xs font-medium text-zinc-300">
+              {who}
+            </span>
+          ))}
+        </div>
+      </section>
+
+      {/* ---------- Features ---------- */}
+      <section id="features" aria-labelledby="features-heading" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="max-w-2xl">
+          <span className="eyebrow"><Zap className="h-3.5 w-3.5" aria-hidden /> Features</span>
+          <h2 id="features-heading" className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Everything you need to ship an idea
+          </h2>
+          <p className="mt-3 text-base leading-relaxed text-zinc-400">
+            One workspace that takes you from a sentence to a running,
+            previewable application — and hands you the files at the end.
+          </p>
+        </div>
+        <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {FEATURES.map((f) => (
+            <article key={f.title} className="saas-card-hover p-6">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600/25 to-cyan-500/25 border border-violet-500/20">
+                <f.icon className="h-5 w-5 text-cyan-300" aria-hidden />
+              </span>
+              <h3 className="mt-4 text-base font-semibold text-white">{f.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-400">{f.desc}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* ---------- How it works ---------- */}
+      <section aria-labelledby="how-heading" className="border-y border-zinc-800/70 bg-[#0b0c12]">
+        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="max-w-2xl">
+            <span className="eyebrow"><Rocket className="h-3.5 w-3.5" aria-hidden /> How it works</span>
+            <h2 id="how-heading" className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+              From idea to working app in three steps
+            </h2>
           </div>
-        )}
-      </main>
+          <ol className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
+            {STEPS.map((s) => (
+              <li key={s.n} className="saas-card relative p-6">
+                <span className="font-mono text-xs font-semibold text-cyan-400">{s.n}</span>
+                <span className="mt-3 flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800/80">
+                  <s.icon className="h-5 w-5 text-violet-300" aria-hidden />
+                </span>
+                <h3 className="mt-4 text-base font-semibold text-white">{s.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-zinc-400">{s.desc}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-8 flex items-start gap-2 text-sm text-zinc-400">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" aria-hidden />
+            Sessions run on a work/rest rhythm — 60 minutes of coding, then a
+            3-minute break, on repeat — so long builds stay sustainable.
+          </p>
+        </div>
+      </section>
 
-      <SessionConfigModal
-        isOpen={isConfigOpen}
-        agentMode={agentMode}
-        agentReason={agentReason}
-        initialConfig={config}
-        isRunning={status === "working" || status === "break" || status === "paused"}
-        onClose={() => setIsConfigOpen(false)}
-        onStart={handleStartSession}
-      />
+      {/* ---------- Agent modes ---------- */}
+      <section aria-labelledby="modes-heading" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="max-w-2xl">
+          <span className="eyebrow"><Bot className="h-3.5 w-3.5" aria-hidden /> Three ways to build</span>
+          <h2 id="modes-heading" className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            The right agent for the job
+          </h2>
+          <p className="mt-3 text-base leading-relaxed text-zinc-400">
+            CodeBona AI automatically uses the best agent available — and
+            always tells you which one is running.
+          </p>
+        </div>
+        <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
+          {MODES.map((m) => (
+            <article key={m.title} className="saas-card p-6">
+              <span className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider ${m.badgeClass}`}>
+                {m.badge}
+              </span>
+              <h3 className="mt-4 text-base font-semibold text-white">{m.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-400">{m.desc}</p>
+            </article>
+          ))}
+        </div>
+      </section>
 
-      <FullScreenCodingMode
-        isOpen={isCodingModeOpen}
-        language={activeFile?.language ?? "typescript"}
-        content={activeFile?.content ?? ""}
-        isAiEditing={aiEditingPath === selectedPath}
-        stage={
-          status === "break"
-            ? "Taking a break"
-            : status === "paused"
-            ? "Paused"
-            : aiEditingPath
-            ? "Coding"
-            : "Continuing"
-        }
-        onExit={() => setIsCodingModeOpen(false)}
-      />
+      {/* ---------- Pricing teaser ---------- */}
+      <section aria-labelledby="pricing-heading" className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div className="saas-card overflow-hidden">
+          <div className="grid grid-cols-1 lg:grid-cols-2">
+            <div className="p-8 sm:p-10">
+              <span className="eyebrow"><Wallet className="h-3.5 w-3.5" aria-hidden /> Pricing</span>
+              <h2 id="pricing-heading" className="mt-4 text-3xl font-bold tracking-tight text-white">
+                Try it free. Pay with M-Pesa when you&apos;re ready.
+              </h2>
+              <p className="mt-3 text-sm leading-relaxed text-zinc-400">
+                Start with a 30-minute free trial — full workspace, no card.
+                When you&apos;re ready for more, KES 1,500 unlocks 30 days of
+                unlimited sessions.
+              </p>
+              <ul className="mt-6 space-y-2.5 text-sm text-zinc-300">
+                {[
+                  "Full autonomous coding workspace",
+                  "Live preview, editor & terminal",
+                  "VS Code Bridge & Local Folder Sync",
+                  "Project autosave & .zip export",
+                ].map((item) => (
+                  <li key={item} className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Link href="/login?mode=register" className="btn-primary">
+                  Start free trial <ArrowRight className="h-4 w-4" aria-hidden />
+                </Link>
+                <Link href="/pricing" className="btn-secondary">
+                  See full pricing
+                </Link>
+              </div>
+            </div>
+            <div className="flex flex-col justify-center gap-4 border-t border-zinc-800 bg-[#0b0c12] p-8 sm:p-10 lg:border-l lg:border-t-0">
+              <div className="rounded-xl border border-zinc-800 bg-[#07070b] p-5">
+                <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">Free trial</p>
+                <p className="mt-2 text-3xl font-bold text-white">KES 0 <span className="text-sm font-normal text-zinc-400">/ 30 minutes</span></p>
+                <p className="mt-1 text-xs text-zinc-400">One trial per new account. Starts when you first press Start Coding.</p>
+              </div>
+              <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-5">
+                <p className="text-xs font-medium uppercase tracking-wider text-cyan-300">Monthly Pro</p>
+                <p className="mt-2 text-3xl font-bold text-white">KES 1,500 <span className="text-sm font-normal text-zinc-400">/ 30 days</span></p>
+                <p className="mt-1 flex items-center gap-1.5 text-xs text-zinc-400">
+                  <Smartphone className="h-3.5 w-3.5 text-emerald-400" aria-hidden />
+                  M-Pesa STK Push or manual Paybill/Till payment
+                </p>
+              </div>
+              <p className="flex items-start gap-2 text-xs leading-relaxed text-zinc-500">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden />
+                Subscriptions activate only after verified payment. Questions?
+                Reach support on WhatsApp or email.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ---------- FAQ ---------- */}
+      <section aria-labelledby="faq-heading" className="mx-auto max-w-4xl px-4 pb-20 sm:px-6 lg:px-8">
+        <div className="text-center">
+          <span className="eyebrow"><GraduationCap className="h-3.5 w-3.5" aria-hidden /> FAQ</span>
+          <h2 id="faq-heading" className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Frequently asked questions
+          </h2>
+        </div>
+        <div className="mt-10 space-y-3">
+          {FAQS.map((f) => (
+            <details key={f.q} className="saas-card group px-6 py-4 [&_summary::-webkit-details-marker]:hidden">
+              <summary className="flex cursor-pointer items-center justify-between gap-4 text-sm font-semibold text-white">
+                {f.q}
+                <span className="shrink-0 text-lg font-normal text-zinc-500 transition group-open:rotate-45" aria-hidden>+</span>
+              </summary>
+              <p className="mt-3 text-sm leading-relaxed text-zinc-400">{f.a}</p>
+            </details>
+          ))}
+        </div>
+        <div className="mt-12 rounded-2xl border border-violet-500/30 bg-gradient-to-r from-violet-600/20 via-[#0f1017] to-cyan-500/20 p-8 text-center sm:p-10">
+          <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Your next project starts with one sentence.
+          </h2>
+          <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-zinc-400">
+            Create a free account and describe what you want to build. Your
+            30-minute trial starts when you press Start Coding.
+          </p>
+          <Link href="/login?mode=register" className="btn-primary mt-6">
+            Create free account <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        </div>
+      </section>
+
+      <SiteFooter />
     </div>
   );
 }

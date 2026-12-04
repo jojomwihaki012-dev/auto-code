@@ -8,7 +8,6 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
-  Coffee,
   CheckCircle2,
   Cpu,
   Download,
@@ -20,7 +19,6 @@ import {
   LogOut,
   CreditCard,
   Shield,
-  FolderKanban,
 } from "lucide-react";
 import { AgentMode, SessionStatus } from "@/types/agent";
 import { formatDuration } from "@/hooks/useCodingSession";
@@ -32,7 +30,6 @@ interface TopBarProps {
   remainingWorkSeconds: number;
   remainingBreakSeconds: number;
   progressPercent: number;
-  cycleCount: number;
   localFolderName: string | null;
   onConnectLocalFolder: () => void;
   bridgeConnected: boolean;
@@ -89,7 +86,6 @@ export function TopBar({
   remainingWorkSeconds,
   remainingBreakSeconds,
   progressPercent,
-  cycleCount,
   localFolderName,
   onConnectLocalFolder,
   bridgeConnected,
@@ -366,6 +362,8 @@ export function TopBar({
               <button
                 type="button"
                 onClick={() => setAccountOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={accountOpen}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition cursor-pointer"
               >
                 <UserCircle2 className="h-3.5 w-3.5 text-purple-400" />
@@ -375,7 +373,15 @@ export function TopBar({
               </button>
 
               {accountOpen && (
-                <div className="absolute right-0 mt-2 w-52 rounded-xl border border-zinc-800 bg-[#0f1017] shadow-2xl py-1.5 z-50 text-xs">
+                <>
+                  {/* Click-away layer so the menu closes when clicking elsewhere */}
+                  <button
+                    type="button"
+                    aria-label="Close account menu"
+                    className="fixed inset-0 z-40 cursor-default"
+                    onClick={() => setAccountOpen(false)}
+                  />
+                  <div role="menu" className="absolute right-0 mt-2 w-52 rounded-xl border border-zinc-800 bg-[#0f1017] shadow-2xl py-1.5 z-50 text-xs">
                   <div className="px-3 py-2 border-b border-zinc-800">
                     <p className="text-[10px] uppercase tracking-wider text-zinc-500">
                       My Account
@@ -384,14 +390,10 @@ export function TopBar({
                       {userEmail}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setAccountOpen(false)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-zinc-300 hover:bg-zinc-800/60 text-left cursor-pointer"
-                  >
-                    <FolderKanban className="h-3.5 w-3.5 text-cyan-400" />
-                    My Projects
-                  </button>
+                  {/* "My Projects" was a dead button (it only closed this
+                      menu) and there is no projects-list page; the workspace
+                      itself is the project view, so it was removed rather
+                      than left as a no-op. */}
                   <a
                     href="/api/agent/export"
                     download="codebona-project.zip"
@@ -447,7 +449,8 @@ export function TopBar({
                     <LogOut className="h-3.5 w-3.5" />
                     Log Out
                   </button>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -481,8 +484,10 @@ export function TopBar({
           ) : (
             <>
               <button
+                type="button"
                 onClick={onOpenConfig}
                 title="Session Settings"
+                aria-label="Session settings"
                 className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 transition cursor-pointer"
               >
                 <SlidersHorizontal className="h-4 w-4" />

@@ -52,9 +52,7 @@ export function App() {
             path: "src/styles/globals.css",
             type: "file",
             language: "css",
-            content: `@tailwind base;
-@tailwind components;
-@tailwind utilities;
+            content: `@import "tailwindcss";
 
 :root {
   --accent-purple: #8b5cf6;
