@@ -1,17 +1,26 @@
-"use client";
-
 import React from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, ShieldCheck, Lock, Server, FileCheck2 } from "lucide-react";
 import { CustomerCare } from "@/components/CustomerCare";
+import { SiteNav } from "@/components/marketing/SiteNav";
+import { SiteFooter } from "@/components/marketing/SiteFooter";
+
+export const metadata: Metadata = {
+  title: "Security & Privacy",
+  description:
+    "How CodeBona AI protects your account, projects, and M-Pesa payments — hashed passwords, signed sessions, isolated workspaces, and verified payments.",
+};
 
 export default function SecurityPage() {
   return (
-    <div className="min-h-screen bg-[#07070b] text-zinc-100 p-4 sm:p-8">
+    <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col">
+      <SiteNav />
+      <main className="flex-1 p-4 sm:p-8">
       <div className="max-w-4xl mx-auto space-y-8">
         <div className="flex items-center justify-between">
           <Link
-            href="/"
+            href="/workspace"
             className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition"
           >
             <ArrowLeft className="h-4 w-4" /> Back to Workspace
@@ -104,6 +113,8 @@ export default function SecurityPage() {
 
         <CustomerCare />
       </div>
+      </main>
+      <SiteFooter />
     </div>
   );
 }

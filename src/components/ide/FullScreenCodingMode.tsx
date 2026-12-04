@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import Editor, { OnMount } from "@monaco-editor/react";
 
 interface FullScreenCodingModeProps {
@@ -8,7 +8,6 @@ interface FullScreenCodingModeProps {
   language: string;
   content: string;
   isAiEditing: boolean;
-  stage?: string;
   onExit: () => void;
 }
 
@@ -17,11 +16,9 @@ export function FullScreenCodingMode({
   language,
   content,
   isAiEditing,
-  stage,
   onExit,
 }: FullScreenCodingModeProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
-  const [detectedInput, setDetectedInput] = useState<string | null>(null);
 
   const handleEditorMount: OnMount = (editor) => {
     editorRef.current = editor;
@@ -71,34 +68,14 @@ export function FullScreenCodingMode({
     };
   }, [isOpen]);
 
+  // Esc exits full-screen coding mode.
   useEffect(() => {
     if (!isOpen) return;
-    let clearTimer: ReturnType<typeof setTimeout> | null = null;
-    const showSignal = (label: string) => {
-      setDetectedInput(label);
-      if (clearTimer) clearTimeout(clearTimer);
-      clearTimer = setTimeout(() => setDetectedInput(null), 900);
-    };
-
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onExit();
-        return;
-      }
-      showSignal(`Keyboard: ${e.key === " " ? "Space" : e.key}`);
+      if (e.key === "Escape") onExit();
     };
-    const handleMouseDown = () => showSignal("Mouse: Click");
-    const handleMouseMove = () => showSignal("Mouse: Active");
-
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("mousedown", handleMouseDown);
-    window.addEventListener("mousemove", handleMouseMove);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("mousedown", handleMouseDown);
-      window.removeEventListener("mousemove", handleMouseMove);
-      if (clearTimer) clearTimeout(clearTimer);
-    };
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onExit]);
 
   useEffect(() => {

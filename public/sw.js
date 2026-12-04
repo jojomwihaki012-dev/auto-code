@@ -1,5 +1,5 @@
-const CACHE_NAME = "codebona-shell-v1";
-const APP_SHELL = ["/", "/manifest.json", "/icon-192.svg", "/icon-512.svg"];
+const CACHE_NAME = "codebona-shell-v2";
+const APP_SHELL = ["/", "/workspace", "/login", "/pricing", "/manifest.json", "/icon-192.svg", "/icon-512.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

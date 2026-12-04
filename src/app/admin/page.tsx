@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Shield, Search, CheckCircle2, Ban, CalendarPlus, ArrowLeft } from "lucide-react";
+import { Shield, Search, CheckCircle2, Ban, CalendarPlus, ArrowLeft, Users, Clock, Wallet } from "lucide-react";
+import { SiteNav } from "@/components/marketing/SiteNav";
+import { SiteFooter } from "@/components/marketing/SiteFooter";
 
 interface AdminUser {
   id: string;
@@ -34,6 +36,8 @@ export default function AdminDashboardPage() {
   const [grantTarget, setGrantTarget] = useState<AdminUser | null>(null);
   const [grantDuration, setGrantDuration] = useState<number | "permanent">(30);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(async () => {
@@ -52,34 +56,73 @@ export default function AdminDashboardPage() {
     setLoading(false);
   }, []);
 
+  // Initial load: state is only set inside the fetch continuation (an async
+  // callback), not synchronously in the effect body.
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let cancelled = false;
+    (async () => {
+      const res = await fetch("/api/admin/overview");
+      if (cancelled) return;
+      if (!res.ok) {
+        setError("Admin access required.");
+        setLoading(false);
+        return;
+      }
+      const data = await res.json();
+      if (cancelled) return;
+      setUsers(data.users ?? []);
+      setPayments(data.payments ?? []);
+      setPriceInput(String(data.settings?.monthlyPriceKes ?? 1500));
+      setError(null);
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const runAction = async (payload: Record<string, unknown>) => {
-    await fetch("/api/admin/action", {
+    setActionError(null);
+    setActionMessage(null);
+    const res = await fetch("/api/admin/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setActionError(data.error || "Action failed. Please try again.");
+      return;
+    }
+    setActionMessage("Done — the dashboard has been refreshed.");
     await loadData();
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#07070b] text-zinc-400 flex items-center justify-center text-sm">
-        Loading Admin Dashboard...
+      <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col">
+        <SiteNav />
+        <main className="flex flex-1 flex-col items-center justify-center gap-3 p-4" aria-live="polite">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-700 border-t-cyan-400" aria-hidden />
+          <p className="text-sm text-zinc-400">Loading Admin Dashboard…</p>
+        </main>
+        <SiteFooter />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col items-center justify-center gap-4 p-4">
-        <p className="text-rose-400 text-sm">{error}</p>
-        <Link href="/" className="text-xs text-cyan-400 underline">
-          Return to Workspace
-        </Link>
+      <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col">
+        <SiteNav />
+        <main className="flex flex-1 flex-col items-center justify-center gap-4 p-4">
+          <p className="text-rose-400 text-sm" role="alert">{error}</p>
+          <p className="text-xs text-zinc-400">Only admin accounts can view this page. Sign in with an admin account to continue.</p>
+          <Link href="/workspace" className="btn-secondary">
+            Return to Workspace
+          </Link>
+        </main>
+        <SiteFooter />
       </div>
     );
   }
@@ -89,24 +132,66 @@ export default function AdminDashboardPage() {
       u.name.toLowerCase().includes(search.toLowerCase()) ||
       u.email.toLowerCase().includes(search.toLowerCase())
   );
+  const activeUsers = users.filter(
+    (u) => u.accessStatus === "active" || u.accessStatus === "admin" || u.accessStatus === "trial"
+  ).length;
+  const pendingPayments = payments.filter((p) => p.status === "pending");
+  const completedRevenueKes = payments
+    .filter((p) => p.status === "completed")
+    .reduce((sum, p) => sum + p.amountKes, 0);
 
   return (
-    <div className="min-h-screen bg-[#07070b] text-zinc-100 p-4 sm:p-8">
+    <div className="min-h-screen bg-[#07070b] text-zinc-100 flex flex-col">
+      <SiteNav />
+      <main className="flex-1 p-4 sm:p-8">
       <div className="max-w-6xl mx-auto space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Shield className="h-6 w-6 text-purple-400" />
-            <h1 className="text-xl font-bold text-white">
-              CodeBona AI — Admin Dashboard
-            </h1>
+          <div>
+            <div className="flex items-center gap-3">
+              <Shield className="h-6 w-6 text-purple-400" />
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                Admin Dashboard
+              </h1>
+            </div>
+            <p className="mt-1 text-sm text-zinc-400">
+              Manage users, subscriptions, and M-Pesa payments.
+            </p>
           </div>
           <Link
-            href="/"
+            href="/workspace"
             className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white"
           >
             <ArrowLeft className="h-4 w-4" /> Back to Workspace
           </Link>
         </div>
+
+        {/* Summary stats */}
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[
+            { icon: Users, label: "Registered users", value: String(users.length) },
+            { icon: CheckCircle2, label: "With access", value: String(activeUsers) },
+            { icon: Clock, label: "Payments awaiting review", value: String(pendingPayments.length) },
+            { icon: Wallet, label: "Completed revenue", value: `KES ${completedRevenueKes.toLocaleString()}` },
+          ].map((s) => (
+            <div key={s.label} className="saas-card p-4">
+              <s.icon className="h-4 w-4 text-cyan-400" aria-hidden />
+              <p className="mt-2 text-xl font-bold text-white">{s.value}</p>
+              <p className="text-xs text-zinc-400">{s.label}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Action feedback */}
+        {actionError && (
+          <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {actionError}
+          </div>
+        )}
+        {actionMessage && (
+          <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+            {actionMessage}
+          </div>
+        )}
 
         {/* Monthly Price Setting */}
         <div className="rounded-2xl border border-zinc-800 bg-[#0f1017] p-5 flex flex-wrap items-center justify-between gap-4">
@@ -119,7 +204,9 @@ export default function AdminDashboardPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <label htmlFor="monthly-price" className="sr-only">Monthly subscription price in KES</label>
             <input
+              id="monthly-price"
               type="number"
               min={1}
               value={priceInput}
@@ -148,8 +235,10 @@ export default function AdminDashboardPage() {
               Registered Users ({filteredUsers.length})
             </h2>
             <div className="relative">
-              <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-2.5" />
+              <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-2.5" aria-hidden />
+              <label htmlFor="admin-user-search" className="sr-only">Search users by name or email</label>
               <input
+                id="admin-user-search"
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -170,6 +259,15 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
+                {filteredUsers.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-zinc-500">
+                      {search
+                        ? `No users match “${search}”.`
+                        : "No registered users yet."}
+                    </td>
+                  </tr>
+                )}
                 {filteredUsers.map((u) => (
                   <tr key={u.id}>
                     <td className="py-2.5 pr-3">
@@ -252,6 +350,13 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
+                {payments.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-zinc-500">
+                      No payments yet. M-Pesa payments will appear here for review.
+                    </td>
+                  </tr>
+                )}
                 {payments.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-3 font-mono text-zinc-300">
@@ -292,7 +397,7 @@ export default function AdminDashboardPage() {
         {/* Grant Full Access Modal */}
         {grantTarget && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#0f1017] p-6 space-y-4">
+            <div role="dialog" aria-modal="true" aria-label={`Grant full access to ${grantTarget.email}`} className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#0f1017] p-6 space-y-4">
               <h3 className="text-base font-semibold text-white">
                 Grant Full Access
               </h3>
@@ -351,6 +456,8 @@ export default function AdminDashboardPage() {
           </div>
         )}
       </div>
+      </main>
+      <SiteFooter />
     </div>
   );
 }

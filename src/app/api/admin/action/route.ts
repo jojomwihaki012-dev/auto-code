@@ -90,6 +90,10 @@ export async function POST(req: NextRequest) {
     } else if (body.action === "revoke_access") {
       user.subscriptionStatus = "expired";
       user.subscriptionExpiresAt = null;
+      // Also clear the trial: checkUserAccess() grants access while a
+      // trial is unexpired regardless of subscription status, so leaving
+      // trialExpiresAt set would let a revoked user keep working.
+      user.trialExpiresAt = null;
     } else if (body.action === "suspend_user") {
       user.subscriptionStatus = "suspended";
     }
