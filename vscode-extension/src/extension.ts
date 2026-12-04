@@ -7,6 +7,28 @@ let wss: WebSocketServer | null = null;
 let isPaused = false;
 let isStopped = false;
 let currentWpm = 45; // Normal: 45 WPM (Slow: 25, Fast: 65)
+// Human Mode settings, shared with the web IDE over the bridge
+// (see src/lib/humanTyping.ts and src/lib/keyboardAutomation.ts).
+// When Human Mode is off the extension applies text instantly.
+// Typo rate matches the web typer: ~1–2% of letters, always corrected.
+let humanModeEnabled = true;
+let currentTypoRate = 0.015;
+
+const TYPO_NEIGHBOURS: Record<string, string[]> = {
+  a: ["s", "q", "z"],
+  e: ["w", "r", "d"],
+  i: ["u", "o", "k"],
+  o: ["i", "p", "l"],
+  s: ["a", "d", "w", "z"],
+  t: ["r", "y", "g"],
+};
+
+function pickTypoChar(ch: string): string | null {
+  const neighbours = TYPO_NEIGHBOURS[ch.toLowerCase()];
+  if (!neighbours) return null;
+  const picked = neighbours[Math.floor(Math.random() * neighbours.length)];
+  return ch === ch.toUpperCase() ? picked.toUpperCase() : picked;
+}
 
 function delayForChar(ch: string, wpm: number): number {
   const baseMs = Math.round(12000 / Math.max(10, wpm)); // ~266ms at 45 WPM
@@ -38,11 +60,15 @@ export function activate(context: vscode.ExtensionContext) {
       ws.on("message", async (raw) => {
         try {
           const msg = JSON.parse(raw.toString()) as {
-            type: "open" | "type" | "writeFile" | "pause" | "resume" | "stop" | "setSpeed";
+            type: "open" | "type" | "writeFile" | "pause" | "resume" | "stop" | "setSpeed" | "humanSettings" | "key";
             filePath?: string;
             text?: string;
             content?: string;
             wpm?: number;
+            enabled?: boolean;
+            typoRate?: number;
+            typingDisplay?: "invisible" | "visible";
+            key?: "save" | "undo" | "find" | "enter";
           };
 
           if (msg.type === "pause") {
@@ -60,6 +86,35 @@ export function activate(context: vscode.ExtensionContext) {
           }
           if (msg.type === "setSpeed" && typeof msg.wpm === "number") {
             currentWpm = msg.wpm;
+            return;
+          }
+          // Human Mode settings from the web IDE — same speed and typo
+          // rate as the in-browser editor, so VS Code types identically.
+          if (msg.type === "humanSettings") {
+            if (typeof msg.enabled === "boolean") humanModeEnabled = msg.enabled;
+            if (typeof msg.wpm === "number") currentWpm = msg.wpm;
+            if (typeof msg.typoRate === "number") currentTypoRate = msg.typoRate;
+            // msg.typingDisplay is accepted (web IDE shares it) but
+            // deliberately unused: the extension has no "Human
+            // typing" pill or live indicators of its own to hide.
+            return;
+          }
+          // Single user-like key actions from the keyboard-automation
+          // layer (Ctrl+S, Ctrl+Z, Ctrl+F, Enter).
+          if (msg.type === "key" && msg.key) {
+            const editor = vscode.window.activeTextEditor;
+            if (msg.key === "save") {
+              await vscode.commands.executeCommand("workbench.action.files.save");
+            } else if (msg.key === "undo" && editor) {
+              await vscode.commands.executeCommand("undo");
+            } else if (msg.key === "find") {
+              await vscode.commands.executeCommand("actions.find");
+            } else if (msg.key === "enter" && editor) {
+              const pos = editor.selection.active;
+              await editor.edit((editBuilder) => {
+                editBuilder.insert(pos, "\n");
+              });
+            }
             return;
           }
 
@@ -83,6 +138,15 @@ export function activate(context: vscode.ExtensionContext) {
             const editor = await vscode.window.showTextDocument(doc, { preview: false });
 
             const fullText = msg.content;
+            if (!humanModeEnabled) {
+              // Human Mode off: apply instantly, as the web IDE does.
+              const endPos = editor.document.lineAt(editor.document.lineCount - 1).range.end;
+              await editor.edit((editBuilder) => {
+                editBuilder.insert(endPos, fullText);
+              });
+              ws.send(JSON.stringify({ type: "progress", filePath: msg.filePath, percent: 100 }));
+              return;
+            }
             for (let i = 0; i < fullText.length; i++) {
               if (isStopped) break;
               while (isPaused && !isStopped) {
@@ -91,6 +155,26 @@ export function activate(context: vscode.ExtensionContext) {
               if (isStopped) break;
 
               const ch = fullText[i];
+              // Rare realistic typo, always corrected: type a neighbouring
+              // key, pause, delete it with Backspace, then type the
+              // correct character. Final text is always exactly correct.
+              const typo =
+                /^[a-zA-Z]$/.test(ch) && Math.random() < currentTypoRate
+                  ? pickTypoChar(ch)
+                  : null;
+              if (typo) {
+                const typoPos = editor.document.lineAt(editor.document.lineCount - 1).range.end;
+                await editor.edit((editBuilder) => {
+                  editBuilder.insert(typoPos, typo);
+                });
+                await sleep(140 + Math.random() * 180);
+                const delPos = editor.document.lineAt(editor.document.lineCount - 1).range.end;
+                const delStart = delPos.translate(0, -1);
+                await editor.edit((editBuilder) => {
+                  editBuilder.delete(new vscode.Range(delStart, delPos));
+                });
+              }
+
               const lastLine = editor.document.lineCount - 1;
               const endPos = editor.document.lineAt(lastLine).range.end;
               await editor.edit((editBuilder) => {

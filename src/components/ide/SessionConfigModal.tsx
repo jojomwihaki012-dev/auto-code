@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { X, Sparkles, Clock, Coffee, AlertCircle, RefreshCw } from "lucide-react";
-import { AgentMode, SessionConfig } from "@/types/agent";
+import { AgentMode, CodingLength, KeyboardDriverId, SessionConfig } from "@/types/agent";
+import { KEYBOARD_DRIVERS } from "@/lib/keyboardAutomation";
 import {
   MIN_SESSION_MINUTES,
   MAX_SESSION_MINUTES,
@@ -29,6 +30,28 @@ const PRESET_DURATIONS = [
 
 const REST_PRESETS = [2, 3, 5, 10];
 
+const CODING_LENGTHS: {
+  id: CodingLength;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    id: "short",
+    label: "Short",
+    desc: "The original short recipe — a quick look.",
+  },
+  {
+    id: "long",
+    label: "Long",
+    desc: "The full file, several hundred lines (default).",
+  },
+  {
+    id: "full",
+    label: "Full project",
+    desc: "Long file + its supporting files (types, data, tests).",
+  },
+];
+
 export function SessionConfigModal({
   isOpen,
   agentMode,
@@ -39,6 +62,29 @@ export function SessionConfigModal({
   onStart,
 }: SessionConfigModalProps) {
   const [task, setTask] = useState(initialConfig.task);
+  const [codingLength, setCodingLength] = useState<CodingLength>(
+    initialConfig.codingLength ?? "long"
+  );
+  // Code-only screen: while a session is coding, only code is on
+  // screen — no panels, headers, labels or status bar. On by
+  // default; Esc exits back to the normal workspace.
+  const [codeOnlyMode, setCodeOnlyMode] = useState(
+    initialConfig.codeOnlyMode ?? true
+  );
+  // Keep-alive: heartbeat + wake lock + resume state while a
+  // session runs, so a long file is never killed mid-typing by
+  // the screen sleeping or the tab being hidden. On by default.
+  const [keepAliveEnabled, setKeepAliveEnabled] = useState(
+    initialConfig.keepAliveEnabled ?? true
+  );
+  // Keyboard driver: how keystrokes reach the editor. Monaco is the
+  // default (most reliable in this app); Synthetic dispatches real
+  // DOM key events to the editor element (isTrusted: false — they
+  // cannot leave the page). HID is shown disabled: a web page
+  // cannot create a trusted OS-level HID device.
+  const [keyboardDriver, setKeyboardDriver] = useState<KeyboardDriverId>(
+    initialConfig.keyboardDriver ?? "monaco"
+  );
   const [totalMinutes, setTotalMinutes] = useState(
     initialConfig.totalDurationMinutes
   );
@@ -51,7 +97,12 @@ export function SessionConfigModal({
   const [selectedProjectTitle, setSelectedProjectTitle] = useState<string>("");
 
   const selectNewAutoTask = () => {
+    // pickNextLibraryTask() with no args falls back to the legacy
+    // localStorage list; it returns null when every task is done,
+    // in which case there is no fresh task to suggest — keep the
+    // current task instead of repeating one silently.
     const picked = pickNextLibraryTask();
+    if (!picked) return;
     setTask(picked.taskDescription);
     setSelectedProjectTitle(picked.title);
   };
@@ -77,12 +128,16 @@ export function SessionConfigModal({
       totalDurationMinutes: totalMinutes,
       workIntervalMinutes: workMinutes,
       restIntervalMinutes: restMinutes,
+      codingLength,
+      codeOnlyMode,
+      keepAliveEnabled,
+      keyboardDriver,
     });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div role="dialog" aria-modal="true" aria-label="Configure autonomous coding session" className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-[#0f1017] shadow-2xl overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="Configure autonomous coding session" className="w-full max-w-xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl border border-zinc-800 bg-[#0f1017] shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800 bg-[#0b0c12]">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-cyan-400" />
@@ -161,6 +216,171 @@ export function SessionConfigModal({
               placeholder="Describe what you want CodeBona AI to build, test, and refine..."
               className="w-full rounded-xl border border-zinc-800 bg-[#07070b] px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 transition"
             />
+          </div>
+
+          {/* Coding length — how much code to type per task.
+              Long is the default. Applies when the session starts
+              (and to auto-selected follow-up tasks); changing it
+              mid-session does not rebuild the plan being typed. */}
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400 mb-2">
+              Coding length
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Coding length">
+              {CODING_LENGTHS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setCodingLength(option.id)}
+                  aria-pressed={codingLength === option.id}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                    codingLength === option.id
+                      ? "border-purple-500 bg-purple-600/20"
+                      : "border-zinc-800 bg-zinc-900 hover:border-zinc-700"
+                  }`}
+                >
+                  <span className={`block text-sm font-medium ${codingLength === option.id ? "text-purple-200" : "text-zinc-200"}`}>
+                    {option.label}
+                    {option.id === "long" && (
+                      <span className="ml-1.5 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                        DEFAULT
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                    {option.desc}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-500 mt-1.5">
+              A Long file takes a real session to type at human speed —
+              plan for at least an hour. “Stop after file” stops cleanly
+              after the current long file.
+            </p>
+          </div>
+
+          {/* Code-only screen — while a session is coding, only code
+              is on screen: no panels, headers, labels, terminal or
+              status bar. On by default. Esc exits back to the normal
+              workspace; Ctrl/Cmd+Alt+P pauses or resumes typing and
+              Ctrl/Cmd+Alt+X stops typing. Turn it off and the
+              session runs in the normal workspace instead. */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-3">
+            <div>
+              <span className="block text-xs font-medium text-zinc-200">
+                Code-only screen
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                While coding, only code is on screen — nothing else.
+                Esc exits. Ctrl/Cmd+Alt+P pauses, Ctrl/Cmd+Alt+X stops typing.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={codeOnlyMode}
+              aria-label="Code-only screen"
+              onClick={() => setCodeOnlyMode((v) => !v)}
+              className={`shrink-0 inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                codeOnlyMode
+                  ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                  : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+              }`}
+            >
+              {codeOnlyMode ? "On" : "Off"}
+            </button>
+          </div>
+
+          {/* Keep-alive — heartbeat every 30s, Screen Wake Lock,
+              and a resume state so a reload / tab close / network
+              drop picks up exactly where typing stopped. On by
+              default. Turning it off stops the heartbeat and the
+              wake lock; the auto-save still runs, so nothing is
+              lost. It cannot keep a closed browser alive, and it
+              never extends a trial or subscription. */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-3">
+            <div>
+              <span className="block text-xs font-medium text-zinc-200">
+                Keep coding alive
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                Heartbeat + wake lock + resume after reload, so a long
+                file is never killed mid-typing. It can’t keep a closed
+                browser alive, and it never extends your trial.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={keepAliveEnabled}
+              aria-label="Keep coding alive"
+              onClick={() => setKeepAliveEnabled((v) => !v)}
+              className={`shrink-0 inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                keepAliveEnabled
+                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                  : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+              }`}
+            >
+              {keepAliveEnabled ? "On" : "Off"}
+            </button>
+          </div>
+
+          {/* Keyboard driver — how keystrokes reach the editor.
+              Monaco (default) is the most reliable in this app.
+              Synthetic dispatches real DOM keydown / keypress /
+              keyup events to the editor element, with the right
+              key/code/modifiers — but they are synthetic
+              (isTrusted: false), Monaco does not insert text from
+              them, and they cannot type into other apps. HID is
+              unavailable in the web app: a browser page cannot
+              create a trusted OS-level HID device; real HID typing
+              needs the desktop app and its native helper (see the
+              guide). Whichever driver is picked, keep-alive,
+              code-only mode, invisible typing, long coding and
+              auto-save all work the same. */}
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400 mb-2">
+              Keyboard driver
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Keyboard driver">
+              {KEYBOARD_DRIVERS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setKeyboardDriver(option.id)}
+                  aria-pressed={keyboardDriver === option.id}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                    keyboardDriver === option.id
+                      ? "border-purple-500 bg-purple-600/20"
+                      : "border-zinc-800 bg-zinc-900 hover:border-zinc-700"
+                  }`}
+                >
+                  <span className={`block text-sm font-medium ${keyboardDriver === option.id ? "text-purple-200" : "text-zinc-200"}`}>
+                    {option.label}
+                    {option.id === "monaco" && (
+                      <span className="ml-1.5 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                        DEFAULT
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                    {option.desc}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 opacity-60">
+              <span className="block text-sm font-medium text-zinc-300">
+                HID — unavailable in web
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                A browser page cannot create a trusted OS-level HID
+                device. Real HID typing needs the desktop app with its
+                native helper (Linux uinput, Windows SendInput, macOS
+                CGEvent) — see the guide.
+              </span>
+            </div>
           </div>
 
           {/* Total Coding Duration */}

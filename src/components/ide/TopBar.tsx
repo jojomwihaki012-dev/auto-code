@@ -46,6 +46,14 @@ interface TopBarProps {
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
+  /** Keep-alive status (normal workspace only — never shown in
+      code-only mode, where no words are on screen). */
+  keepAliveEnabled?: boolean;
+  keepAliveState?: "off" | "alive" | "stale" | "reconnecting";
+  /** Epoch ms of the last successful heartbeat, or null. */
+  lastHeartbeatAt?: number | null;
+  /** Epoch ms "now" (ticked by the parent) for the "Xs ago" label. */
+  keepAliveNowMs?: number;
 }
 
 const STATUS_META: Record<
@@ -102,6 +110,10 @@ export function TopBar({
   onPause,
   onResume,
   onStop,
+  keepAliveEnabled = true,
+  keepAliveState = "off",
+  lastHeartbeatAt = null,
+  keepAliveNowMs = 0,
 }: TopBarProps) {
   const meta = STATUS_META[status];
   const [accountOpen, setAccountOpen] = useState(false);
@@ -173,6 +185,65 @@ export function TopBar({
               style={{ width: `${progressPercent}%` }}
             />
           </div>
+          {/* Keep-alive status — normal workspace only. "Alive ·
+              12s ago" is the last successful heartbeat; stale means
+              no heartbeat in over a minute; off means keep-alive is
+              turned off in session settings. */}
+          <span
+            title={
+              keepAliveEnabled
+                ? keepAliveState === "alive"
+                  ? "Keep-alive is on: heartbeat every 30s, wake lock held while coding. It cannot keep a closed browser alive, and it never extends your trial."
+                  : keepAliveState === "reconnecting"
+                    ? "Keep-alive is trying to reconnect — your typed code is still saved locally and will resume."
+                    : "Keep-alive heartbeat is stale — no heartbeat in over a minute."
+                : "Keep-alive is off — turn it on in session settings to heartbeat, hold the wake lock and resume after reload."
+            }
+            className={`hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+              !keepAliveEnabled
+                ? "bg-zinc-800/80 text-zinc-400 border-zinc-700"
+                : keepAliveState === "alive"
+                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                  : "bg-amber-500/10 text-amber-300 border-amber-500/30"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                !keepAliveEnabled
+                  ? "bg-zinc-500"
+                  : keepAliveState === "alive"
+                    ? "bg-emerald-400 animate-pulse"
+                    : "bg-amber-400 animate-pulse"
+              }`}
+            />
+            {!keepAliveEnabled
+              ? "Keep-alive off"
+              : keepAliveState === "reconnecting"
+                ? "Reconnecting…"
+                : keepAliveState === "stale"
+                  ? `Heartbeat stale · ${
+                      lastHeartbeatAt !== null
+                        ? `${Math.max(
+                            0,
+                            Math.floor((keepAliveNowMs - lastHeartbeatAt) / 1000)
+                          )}s ago`
+                        : "never"
+                    }`
+                  : `Alive · ${
+                      lastHeartbeatAt !== null
+                        ? Math.floor(
+                            (keepAliveNowMs - lastHeartbeatAt) / 1000
+                          ) < 5
+                          ? "just now"
+                          : `${Math.max(
+                              0,
+                              Math.floor(
+                                (keepAliveNowMs - lastHeartbeatAt) / 1000
+                              )
+                            )}s ago`
+                        : "no heartbeat yet"
+                    }`}
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

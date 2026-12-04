@@ -48,3 +48,11 @@ next-env.d.ts
 
 # local visual QA screenshots
 /visual-check/
+/visual-check-human-typing/
+/visual-check-fix5/
+/visual-check-fix8/
+/visual-check-invisible/
+/visual-check-long/
+/visual-check-code-only/
+/visual-check-keep-alive/
+/visual-check-hid/

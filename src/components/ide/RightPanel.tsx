@@ -20,6 +20,10 @@ interface RightPanelProps {
   tasks: AgentTask[];
   activities: ActivityEvent[];
   previewHtml: string;
+  /** All library recipes with their done state, seeded from the
+      library — the agent never picks a done task twice in a cycle. */
+  libraryTasks: { id: string; title: string; filePath: string; done: boolean }[];
+  taskCycle: number;
 }
 
 export function RightPanel({
@@ -29,6 +33,8 @@ export function RightPanel({
   tasks,
   activities,
   previewHtml,
+  libraryTasks,
+  taskCycle,
 }: RightPanelProps) {
   const [activeTab, setActiveTab] = useState<"activity" | "preview">("activity");
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
@@ -196,6 +202,46 @@ export function RightPanel({
                   >
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
                     <span className="line-through decoration-zinc-700">
+                      {task.title}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Task Library — persistent record of done / pending tasks.
+              The agent never picks a done task twice in a cycle; when
+              every task is done, a new cycle starts and the list
+              resets. */}
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
+              {`Task Library — Cycle ${taskCycle} · ${libraryTasks.filter((t) => t.done).length}/${libraryTasks.length} done`}
+            </h3>
+            {libraryTasks.length === 0 ? (
+              <p className="text-xs text-zinc-500 italic">
+                Task history is loading…
+              </p>
+            ) : (
+              <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                {libraryTasks.map((task) => (
+                  <li
+                    key={task.id}
+                    className="flex items-start gap-2 text-xs"
+                    title={task.filePath}
+                  >
+                    {task.done ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <Circle className="h-3.5 w-3.5 text-zinc-600 shrink-0 mt-0.5" />
+                    )}
+                    <span
+                      className={
+                        task.done
+                          ? "text-zinc-500 line-through decoration-zinc-700"
+                          : "text-zinc-300"
+                      }
+                    >
                       {task.title}
                     </span>
                   </li>
