@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Editor, { OnMount } from "@monaco-editor/react";
 
 interface FullScreenCodingModeProps {
@@ -21,6 +21,7 @@ export function FullScreenCodingMode({
   onExit,
 }: FullScreenCodingModeProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const [detectedKey, setDetectedKey] = useState<string | null>(null);
 
   const handleEditorMount: OnMount = (editor) => {
     editorRef.current = editor;
@@ -29,13 +30,22 @@ export function FullScreenCodingMode({
 
   useEffect(() => {
     if (!isOpen) return;
+    let clearTimer: ReturnType<typeof setTimeout> | null = null;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onExit();
+        return;
       }
+      const label = e.key === " " ? "Space" : e.key;
+      setDetectedKey(label);
+      if (clearTimer) clearTimeout(clearTimer);
+      clearTimer = setTimeout(() => setDetectedKey(null), 900);
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (clearTimer) clearTimeout(clearTimer);
+    };
   }, [isOpen, onExit]);
 
   useEffect(() => {
@@ -54,6 +64,11 @@ export function FullScreenCodingMode({
 
   return (
     <div className="fixed inset-0 z-50 h-dvh w-screen flex flex-col bg-[#1e1e1e] overflow-hidden m-0 p-0">
+      {detectedKey && (
+        <div className="fixed bottom-2.5 left-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-purple-300 border border-zinc-800/80 pointer-events-none">
+          Keyboard: <kbd className="text-white">{detectedKey}</kbd>
+        </div>
+      )}
       {stage && (
         <div className="fixed bottom-2.5 right-3 z-50 px-2.5 py-1 rounded-full text-[10px] font-mono bg-zinc-900/80 text-cyan-300 border border-zinc-800/80 pointer-events-none">
           Stage: {stage}
