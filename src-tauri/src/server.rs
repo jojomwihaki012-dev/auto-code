@@ -8,9 +8,12 @@
 //! reachable from this machine.
 //!
 //! How the server is started, in order:
-//! 1. Packaged build: `<resource-dir>/next-app/server.js` — the
-//!    standalone Next.js output, copied there by
+//! 1. Packaged build: `<resource-dir>/resources/next-app/server.js`
+//!    — the standalone Next.js output, copied there by
 //!    `scripts/package-desktop.mjs` before `cargo tauri build`.
+//!    (Tauri's `resource_dir()` on Linux is the lib dir, e.g.
+//!    `/usr/lib/CodeBona AI`, and bundled resources live under
+//!    its `resources/` subfolder — NOT directly under it.)
 //! 2. Built checkout: `<app-dir>/.next/standalone/server.js`.
 //! 3. Fallback: `npm run start -- -p <port>` from the app dir
 //!    (needs a prior `npm run build`).
@@ -151,8 +154,24 @@ pub fn spawn_server(data_dir: &PathBuf, resource_dir: &PathBuf) -> Result<Spawne
     let port = find_free_port(DEFAULT_PORT)
         .ok_or_else(|| "no free localhost port near 3100".to_string())?;
 
-    let app_dir = resolve_app_dir()
-        .ok_or_else(|| "could not find the CodeBona app directory (no package.json found)".to_string())?;
+    let app_dir = if resource_dir
+        .join("resources")
+        .join("next-app")
+        .join("package.json")
+        .exists()
+    {
+        // Installed layout: there is no checkout to walk up to, but
+        // the packaged standalone output carries its own
+        // package.json. Without this, the installed app (/usr/bin)
+        // could never resolve an app dir and was stuck on the
+        // loading screen even though its server was bundled
+        // right next to it.
+        resource_dir.join("resources").join("next-app")
+    } else {
+        resolve_app_dir().ok_or_else(|| {
+            "could not find the CodeBona app directory (no package.json found)".to_string()
+        })?
+    };
 
     let log_path = data_dir.join("codebona-server.log");
     let log_file = std::fs::File::create(&log_path)
@@ -163,7 +182,10 @@ pub fn spawn_server(data_dir: &PathBuf, resource_dir: &PathBuf) -> Result<Spawne
 
     // Prefer the packaged / built standalone server; fall back to
     // `npm run start` from the checkout.
-    let packaged = resource_dir.join("next-app").join("server.js");
+    let packaged = resource_dir
+        .join("resources")
+        .join("next-app")
+        .join("server.js");
     let built = app_dir.join(".next").join("standalone").join("server.js");
     let standalone = if packaged.exists() {
         Some(packaged)
