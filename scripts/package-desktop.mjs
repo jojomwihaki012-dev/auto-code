@@ -20,7 +20,7 @@
  * This script never signs or notarises anything — see
  * desktop/README.md for what distribution signing still needs.
  */
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -88,6 +88,26 @@ await cp(path.join(root, "public"), path.join(target, "public"), {
   recursive: true,
 });
 
-console.log("[package-desktop] done. Next step:");
+// The `rm` at the top also wiped the two tracked placeholders that
+// keep this directory valid in a fresh checkout. Recreate them so a
+// local packaging run never shows up as a deletion in git status —
+// and so the `resources/next-app/**/*` glob always has something
+// to match. (These are the placeholders that were missing from
+// PR #10; the script now heals them itself.)
+await writeFile(path.join(target, ".gitkeep"), "");
+await writeFile(
+  path.join(target, "README.txt"),
+  `This directory is populated by \`node scripts/package-desktop.mjs\`
+before \`cargo tauri build\`: it copies the Next.js standalone server
+(.next/standalone/) here so the desktop app can bundle and run it
+as its local sidecar server. Do not commit the copied files — they
+are git-ignored. This README keeps the directory (and the
+\`resources/next-app/**/*\` glob in tauri.conf.json) valid in a fresh
+checkout.
+`
+);
+
+console.log("[package-desktop] done. Next steps:");
 console.log("  npx @tauri-apps/cli build        # unsigned local installer for this OS");
-console.log("See desktop/README.md for signing / notarisation.");
+console.log("  node scripts/checksums.mjs       # SHA256SUMS.txt for the bundles, after the build");
+console.log("See desktop/DISTRIBUTION.md for signing / notarisation / releases.");

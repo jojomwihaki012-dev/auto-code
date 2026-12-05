@@ -11,7 +11,16 @@ import {
   Smartphone,
   RefreshCw,
 } from "lucide-react";
-import { ActivityEvent, AgentMode, AgentTask, SessionStatus } from "@/types/agent";
+import { ActivityEvent, AgentMode, AgentTask, CodingLength, SessionStatus, TypingSpeed } from "@/types/agent";
+import { getRecipeEstimate } from "@/lib/libraryAgent";
+import { formatEstimateDuration } from "@/lib/timeEstimates";
+import { actualTimeKey, type ActualTimeMap } from "@/lib/actualTimes";
+
+const SPEED_LABELS: Record<TypingSpeed, string> = {
+  slow: "Slow",
+  normal: "Natural",
+  fast: "Fast",
+};
 
 interface RightPanelProps {
   agentMode: AgentMode;
@@ -24,6 +33,14 @@ interface RightPanelProps {
       library — the agent never picks a done task twice in a cycle. */
   libraryTasks: { id: string; title: string; filePath: string; done: boolean }[];
   taskCycle: number;
+  /** Current Human Mode speed — estimates update live with it. */
+  typingSpeed: TypingSpeed;
+  /** Human Mode off means files apply instantly: estimates read "Instant". */
+  humanMode: boolean;
+  /** Which length the estimates are for (Short / Long / Full). */
+  codingLength: CodingLength;
+  /** Measured per-file times from finished runs, if any. */
+  actualTimes: ActualTimeMap;
 }
 
 export function RightPanel({
@@ -35,6 +52,10 @@ export function RightPanel({
   previewHtml,
   libraryTasks,
   taskCycle,
+  typingSpeed,
+  humanMode,
+  codingLength,
+  actualTimes,
 }: RightPanelProps) {
   const [activeTab, setActiveTab] = useState<"activity" | "preview">("activity");
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
@@ -213,39 +234,114 @@ export function RightPanel({
           {/* Task Library — persistent record of done / pending tasks.
               The agent never picks a done task twice in a cycle; when
               every task is done, a new cycle starts and the list
-              resets. */}
+              resets. Each recipe shows its per-file time estimate
+              for the selected length at the current speed (live:
+              change the speed and the numbers change), and the task
+              total. A file with a measured run shows "Took …"
+              instead — an estimate is never presented as a measured
+              time. Estimates assume Human Mode on; with it off every
+              file applies instantly. */}
           <div>
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1">
               {`Task Library — Cycle ${taskCycle} · ${libraryTasks.filter((t) => t.done).length}/${libraryTasks.length} done`}
             </h3>
+            <p className="text-[10px] text-zinc-500 mb-2">
+              {humanMode
+                ? `Estimates at ${SPEED_LABELS[typingSpeed]} · ${codingLength === "full" ? "Full project" : codingLength === "short" ? "Short" : "Long"}`
+                : "Human Mode off — files apply instantly"}
+            </p>
             {libraryTasks.length === 0 ? (
               <p className="text-xs text-zinc-500 italic">
                 Task history is loading…
               </p>
             ) : (
-              <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {libraryTasks.map((task) => (
-                  <li
-                    key={task.id}
-                    className="flex items-start gap-2 text-xs"
-                    title={task.filePath}
-                  >
-                    {task.done ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <Circle className="h-3.5 w-3.5 text-zinc-600 shrink-0 mt-0.5" />
-                    )}
-                    <span
-                      className={
-                        task.done
-                          ? "text-zinc-500 line-through decoration-zinc-700"
-                          : "text-zinc-300"
-                      }
-                    >
-                      {task.title}
-                    </span>
-                  </li>
-                ))}
+              <ul className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                {libraryTasks.map((task) => {
+                  const estimate = getRecipeEstimate(
+                    task.id,
+                    codingLength,
+                    typingSpeed,
+                    humanMode
+                  );
+                  const allActual =
+                    estimate !== null &&
+                    estimate.files.length > 0 &&
+                    estimate.files.every(
+                      (f) => actualTimes[actualTimeKey(task.id, f.filePath)]
+                    );
+                  const actualTotalSeconds = allActual
+                    ? estimate.files.reduce(
+                        (t, f) =>
+                          t +
+                          (actualTimes[actualTimeKey(task.id, f.filePath)]
+                            ?.seconds ?? 0),
+                        0
+                      )
+                    : 0;
+                  return (
+                    <li key={task.id} title={task.filePath}>
+                      <div className="flex items-start gap-2 text-xs">
+                        {task.done ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 text-zinc-600 shrink-0 mt-0.5" />
+                        )}
+                        <span
+                          className={
+                            task.done
+                              ? "text-zinc-500 line-through decoration-zinc-700"
+                              : "text-zinc-300"
+                          }
+                        >
+                          {task.title}
+                        </span>
+                      </div>
+                      {estimate && (
+                        <div className="pl-[22px] mt-0.5 space-y-0.5">
+                          {estimate.files.map((file) => {
+                            const actual =
+                              actualTimes[actualTimeKey(task.id, file.filePath)];
+                            return (
+                              <p
+                                key={file.filePath}
+                                className="text-[10px] leading-snug text-zinc-500 truncate"
+                                title={`${file.filePath} · ${file.lines} lines · ${file.chars.toLocaleString()} chars`}
+                              >
+                                <span className="font-mono text-zinc-400">
+                                  {file.filePath.split("/").pop()}
+                                </span>
+                                {` · ${file.lines} lines · ${file.chars.toLocaleString()} chars · `}
+                                {actual ? (
+                                  <span className="text-emerald-300/90">
+                                    {`Took ${formatEstimateDuration(actual.seconds)}`}
+                                    {actual.speed !== typingSpeed
+                                      ? ` at ${SPEED_LABELS[actual.speed]}`
+                                      : ""}
+                                  </span>
+                                ) : (
+                                  <span>
+                                    {humanMode
+                                      ? `~${formatEstimateDuration(file.seconds)} est.`
+                                      : "Instant"}
+                                  </span>
+                                )}
+                              </p>
+                            );
+                          })}
+                          {estimate.files.length > 1 && (
+                            <p className="text-[10px] font-medium text-zinc-400">
+                              {allActual
+                                ? `Total: took ${formatEstimateDuration(actualTotalSeconds)}`
+                                : humanMode
+                                  ? `Total: ~${formatEstimateDuration(estimate.totalSeconds)} est.`
+                                  : "Total: Instant"}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

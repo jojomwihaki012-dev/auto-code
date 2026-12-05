@@ -67,3 +67,4 @@ next-env.d.ts
 /src-tauri/resources/next-app/*
 !/src-tauri/resources/next-app/.gitkeep
 !/src-tauri/resources/next-app/README.txt
+/visual-check-time-estimates/

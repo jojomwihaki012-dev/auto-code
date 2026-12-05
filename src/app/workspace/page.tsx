@@ -17,6 +17,11 @@ import {
 } from "@/lib/demoAgent";
 import { findLibrarySteps, isLastStepForRecipeId, listLibraryRecipes, pickNextLibraryTask } from "@/lib/libraryAgent";
 import {
+  loadActualTimes,
+  recordActualTime,
+  type ActualTimeMap,
+} from "@/lib/actualTimes";
+import {
   loadTaskHistory,
   recordTaskCompleted,
   resetTaskCycle,
@@ -59,9 +64,12 @@ import {
   type MonacoLikeEditor,
 } from "@/lib/keyboardAutomation";
 import {
+  checkForAppUpdate,
+  installAppUpdate,
   isTauriApp,
   onDesktopAction,
   tauriSetAlwaysOnTop,
+  type AppUpdateInfo,
 } from "@/lib/tauriBridge";
 import {
   KEEP_ALIVE_INTERVAL_MS,
@@ -211,6 +219,11 @@ export default function CodeBonaIDEPage() {
   // inside the desktop app.
   const [inTauri, setInTauri] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  // Desktop auto-update (Tauri only): set once, on mount, when the
+  // GitHub Releases feed reports a newer signed version. Until a
+  // release is published with a signed latest.json this stays null.
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const alwaysOnTopRef = useRef(false);
   const [keepAliveState, setKeepAliveState] =
     useState<KeepAliveState>("off");
@@ -438,6 +451,20 @@ export default function CodeBonaIDEPage() {
   const typingPlanStepIdRef = useRef<string | null>(null);
   const typingEventIndexRef = useRef(0);
   const typedSoFarRef = useRef("");
+  // Wall-clock start of the file currently being typed, for the
+  // measured per-file time ("Took …" in the Task Library). Set
+  // when a fresh typing plan is built for a step; null when the
+  // step was resumed after a reload — the first part of its
+  // typing happened in an earlier session, so a partial
+  // measurement would understate it and no actual is recorded.
+  const stepStartedAtRef = useRef<number | null>(null);
+  // Measured per-file typing times, loaded from localStorage.
+  // Loaded in a microtask (not synchronously in the effect body)
+  // to match the file's setState-in-effect lint rule.
+  const [actualTimes, setActualTimes] = useState<ActualTimeMap>({});
+  useEffect(() => {
+    queueMicrotask(() => setActualTimes(loadActualTimes()));
+  }, []);
   const editorRef = useRef<MonacoLikeEditor | null>(null);
   const keyboardDriverInstanceRef = useRef<KeyboardDriver | null>(null);
   // What the current instance was built for, so getKeyboardDriver()
@@ -1507,6 +1534,10 @@ export default function CodeBonaIDEPage() {
     typingPlanStepIdRef.current = step.id;
     typingEventIndexRef.current = 0;
     typedSoFarRef.current = resumeFrom;
+    // Resumed after an interruption: part of this file was typed
+    // in an earlier session, so no measured time is recorded for
+    // it — the estimate is shown instead (see stepStartedAtRef).
+    stepStartedAtRef.current = null;
     typingStopRef.current = false;
     typingPausedRef.current = false;
     userPausedRef.current = false;
@@ -1609,6 +1640,12 @@ export default function CodeBonaIDEPage() {
     // pattern this file uses elsewhere for cascading renders).
     queueMicrotask(() => setInTauri(isTauriApp()));
     if (!isTauriApp()) return;
+    // Desktop auto-update check (once, on mount): the updater feed
+    // is the GitHub Releases latest.json; until a signed release
+    // exists this simply finds nothing.
+    void checkForAppUpdate().then((update) => {
+      if (update) setAppUpdate(update);
+    });
     return onDesktopAction((action) => {
       const h = desktopHandlersRef.current;
       if (action === "start-coding") {
@@ -2041,6 +2078,9 @@ export default function CodeBonaIDEPage() {
             typingPlanStepIdRef.current = currentStep.id;
             typingEventIndexRef.current = 0;
             typedSoFarRef.current = "";
+            // First keystroke of this file starts now — the
+            // measured time for the Task Library ("Took …").
+            stepStartedAtRef.current = Date.now();
           }
           if (typingPausedRef.current) {
             timeoutId = setTimeout(tickDemo, 200);
@@ -2159,6 +2199,29 @@ export default function CodeBonaIDEPage() {
             filesDone: prev.filesDone + 1,
             charsTyped: prev.charsTyped + fullCode.length,
           }));
+          // Measured time for this file ("Took …" in the Task
+          // Library): wall-clock from its first keystroke,
+          // including any pauses or breaks mid-file. Only when
+          // Human Mode typed it in this session from the start
+          // (stepStartedAtRef is null for resumed files) and the
+          // step belongs to a library recipe.
+          if (
+            humanModeRef.current &&
+            currentStep.recipeId &&
+            stepStartedAtRef.current !== null
+          ) {
+            setActualTimes(
+              recordActualTime(
+                currentStep.recipeId,
+                currentStep.filePath,
+                (Date.now() - stepStartedAtRef.current) / 1000,
+                fullCode.length,
+                typingSpeedRef.current,
+                codingLengthRef.current
+              )
+            );
+            stepStartedAtRef.current = null;
+          }
           if (
             currentStep.recipeId &&
             isLastStepForRecipeId(
@@ -2574,6 +2637,44 @@ export default function CodeBonaIDEPage() {
           and the queued steps. */}
       {liveProgress && <LiveProgressBar progress={liveProgress} />}
 
+      {/* Desktop app update available — normal workspace only,
+          desktop only. The updater feed is GitHub Releases; the
+          banner only appears when a newer signed version exists. */}
+      {appUpdate && (
+        <div
+          role="alert"
+          className="mx-3 mt-3 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <p className="text-sm text-sky-100">
+            <strong>CodeBona AI {appUpdate.version} is available.</strong>{" "}
+            You are running an older desktop version.
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={installingUpdate}
+              onClick={() => {
+                setInstallingUpdate(true);
+                void installAppUpdate().then((ok) => {
+                  if (ok) setAppUpdate(null);
+                  else setInstallingUpdate(false);
+                });
+              }}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer disabled:opacity-50"
+            >
+              {installingUpdate ? "Installing…" : "Download & install"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppUpdate(null)}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Resume an interrupted session — shown in the normal
           workspace only (never in code-only mode, where no words
           are on screen), and only while idle: a reload / tab close
@@ -2778,6 +2879,10 @@ export default function CodeBonaIDEPage() {
               previewHtml={previewHtml}
               libraryTasks={libraryTasks}
               taskCycle={taskCycle}
+              typingSpeed={typingSpeed}
+              humanMode={humanModeEnabled}
+              codingLength={codingLength}
+              actualTimes={actualTimes}
             />
           </div>
         )}
@@ -2824,6 +2929,8 @@ export default function CodeBonaIDEPage() {
         isRunning={status === "working" || status === "break" || status === "paused"}
         onClose={() => setIsConfigOpen(false)}
         onStart={handleStartSession}
+        typingSpeed={typingSpeed}
+        humanMode={humanModeEnabled}
       />
 
       <FullScreenCodingMode
