@@ -31,6 +31,7 @@ interface AdminPayment {
 export default function AdminDashboardPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [authSecretIsDefault, setAuthSecretIsDefault] = useState(false);
   const [priceInput, setPriceInput] = useState("1500");
   const [search, setSearch] = useState("");
   const [grantTarget, setGrantTarget] = useState<AdminUser | null>(null);
@@ -51,6 +52,7 @@ export default function AdminDashboardPage() {
     const data = await res.json();
     setUsers(data.users ?? []);
     setPayments(data.payments ?? []);
+    setAuthSecretIsDefault(data.authSecretIsDefault === true);
     setPriceInput(String(data.settings?.monthlyPriceKes ?? 1500));
     setError(null);
     setLoading(false);
@@ -72,6 +74,7 @@ export default function AdminDashboardPage() {
       if (cancelled) return;
       setUsers(data.users ?? []);
       setPayments(data.payments ?? []);
+      setAuthSecretIsDefault(data.authSecretIsDefault === true);
       setPriceInput(String(data.settings?.monthlyPriceKes ?? 1500));
       setError(null);
       setLoading(false);
@@ -164,6 +167,30 @@ export default function AdminDashboardPage() {
             <ArrowLeft className="h-4 w-4" /> Back to Workspace
           </Link>
         </div>
+
+        {/* Security warning: AUTH_SECRET is still the built-in dev
+            value. Session cookies are signed with it, so anyone who
+            has read the public source could forge one. Set a real
+            AUTH_SECRET in the production environment to clear this.
+            Local dev is unaffected. */}
+        {authSecretIsDefault && (
+          <div
+            role="alert"
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+          >
+            <p className="text-sm font-medium text-amber-200">
+              AUTH_SECRET is using the built-in dev value.
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-amber-200/80">
+              Session cookies are signed with a secret that is public
+              in the source code. Set a real, random AUTH_SECRET in
+              your production environment (for example in a .env file
+              or your host&apos;s environment variables) and restart
+              the server — existing sessions will need to sign in
+              again.
+            </p>
+          </div>
+        )}
 
         {/* Summary stats */}
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">

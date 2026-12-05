@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { getSessionUser, readDb, checkUserAccess } from "@/lib/db";
+import {
+  AUTH_SECRET_IS_DEFAULT,
+  getSessionUser,
+  readDb,
+  checkUserAccess,
+} from "@/lib/db";
 
 export async function GET() {
   const admin = await getSessionUser();
@@ -29,5 +34,6 @@ export async function GET() {
     users,
     payments: [...db.payments].reverse(),
     settings: db.settings,
+    authSecretIsDefault: AUTH_SECRET_IS_DEFAULT,
   });
 }

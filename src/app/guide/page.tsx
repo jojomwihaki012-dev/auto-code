@@ -218,10 +218,26 @@ export default function GuidePage() {
               seconds during long typing runs, and always when a file
               completes or you stop or pause — so the saved workspace
               stays up to date. If the code editor itself fails to
-              load (its CDN is unreachable), you get a dismissible
+              load (its bundled copy fails to load), you get a dismissible
               warning banner while a session is typing instead of a
               full-screen cover, so the status bar and your progress
-              stay visible.
+              stay visible. The top bar shows “Saved HH:MM” while a
+              session is running, so you can see at a glance that the
+              workspace was actually saved, and when.
+            </p>
+            <p>
+              <strong className="text-zinc-100">Working faster</strong> —
+              press Ctrl/Cmd+K for the command palette (start, pause
+              and stop, typing speed, code-only, and more),
+              Ctrl/Cmd+P to search files and jump straight to one,
+              and ? for the full shortcuts cheat sheet. While a
+              session types, a progress bar under the top bar shows
+              the current step, how many characters are typed out of
+              the total, the estimated time left at the current
+              speed, and what is queued next — so a long file is
+              never a silent wait. When a session ends you get a
+              short summary: files finished, tasks done, time spent
+              coding, and characters typed.
             </p>
             <p>
               <strong className="text-zinc-100">Full-screen coding</strong> —

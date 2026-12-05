@@ -5,7 +5,12 @@ import Editor, { OnMount } from "@monaco-editor/react";
 import { X } from "lucide-react";
 import { HUMAN_TYPING_PRESETS } from "@/lib/humanTyping";
 import { syncModelContent } from "@/lib/editorSync";
+import { configureMonacoLoader } from "@/lib/monacoLoader";
 import type { TypingSpeed, TypingDisplay } from "@/types/agent";
+
+// Self-hosted Monaco (see src/lib/monacoLoader.ts): the editor loads
+// from public/monaco/vs, not a CDN.
+configureMonacoLoader();
 
 export type CodeOnlyTypingRunState = "idle" | "typing" | "paused";
 
@@ -85,13 +90,12 @@ export function FullScreenCodingMode({
     );
   }, [content]);
 
-  // @monaco-editor/react loads Monaco from a CDN. In code-only mode
-  // a failed load must not leave a blank screen (and must not show
-  // any words): after a short wait with no mount, the code is shown
-  // as plain text instead — still only code on screen. In normal
-  // mode the default "Loading..." is kept. The page remounts this
-  // component (via `key`) each time it opens, so this state is fresh
-  // per session.
+  // Monaco is self-hosted now, but a failed load must still not
+  // leave a blank screen (and must not show any words): after a
+  // short wait with no mount, the code is shown as plain text
+  // instead — still only code on screen. In normal mode the
+  // default "Loading..." is kept. The page remounts this component
+  // (via `key`) each time it opens, so this state is fresh per session.
   useEffect(() => {
     if (!isOpen || !codeOnly || editorMounted) return;
     const t = setTimeout(() => setLoadTimedOut(true), 5000);
@@ -203,7 +207,7 @@ export function FullScreenCodingMode({
     tabSize: 2,
     ...(codeOnly
       ? {
-          hover: { enabled: "off" },
+          hover: { enabled: false },
           parameterHints: { enabled: false },
           quickSuggestions: false,
           suggestOnTriggerCharacters: false,
@@ -277,10 +281,10 @@ export function FullScreenCodingMode({
           loading={codeOnly ? <span aria-hidden="true" /> : undefined}
           options={editorOptions}
         />
-        {/* Code-only fallback: if Monaco never mounts (its CDN is
-            unreachable), show the code itself as plain text after a
-            short wait — still only code on screen, and it keeps
-            scrolling to the end as typing continues. */}
+        {/* Code-only fallback: if Monaco never mounts, show the code
+            itself as plain text after a short wait — still only code
+            on screen, and it keeps scrolling to the end as typing
+            continues. */}
         {codeOnly && loadTimedOut && !editorMounted && (
           <pre
             ref={fallbackRef}

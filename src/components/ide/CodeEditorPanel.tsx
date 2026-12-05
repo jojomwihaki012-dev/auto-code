@@ -6,6 +6,12 @@ import { FileCode2, Sparkles, Gauge, Upload, Keyboard, Maximize2, Minimize2, Pau
 import { TypingSpeed, TypingDisplay } from "@/types/agent";
 import { HUMAN_TYPING_PRESETS } from "@/lib/humanTyping";
 import { syncModelContent } from "@/lib/editorSync";
+import { configureMonacoLoader } from "@/lib/monacoLoader";
+
+// Self-hosted Monaco: point the loader at public/monaco/vs (copied
+// from the monaco-editor npm package at build time) instead of the
+// CDN, so the editor mounts with no external network.
+configureMonacoLoader();
 import type { MonacoLikeEditor } from "@/lib/keyboardAutomation";
 
 export type TypingRunState = "idle" | "typing" | "paused";
@@ -100,7 +106,7 @@ export function CodeEditorPanel({
     );
   }, [content, filePath]);
 
-  // @monaco-editor/react loads Monaco from a CDN and shows its default
+  // Monaco is self-hosted (public/monaco/vs) and shows its default
   // "Loading..." forever if that request fails. After 15s without a mount,
   // surface a visible error with a retry instead of a silent blank editor.
   useEffect(() => {
@@ -452,7 +458,7 @@ export function CodeEditorPanel({
               // status bar still shows the typing progress).
               <div className="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-amber-500/10 border-b border-amber-500/30 px-3 py-2 text-center backdrop-blur-sm">
                 <p className="text-xs text-amber-200">
-                  The code editor failed to load (CDN unreachable) —
+                  The code editor failed to load —
                   typing continues; your files and session are safe.
                 </p>
                 <button
@@ -480,8 +486,8 @@ export function CodeEditorPanel({
                   The code editor failed to load.
                 </p>
                 <p className="max-w-sm text-xs leading-relaxed text-zinc-400">
-                  The editor loads from an external CDN — check your internet
-                  connection and try again. Your files and session are unaffected.
+                  The editor is bundled with the app — try reloading the
+                  page. Your files and session are unaffected.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button

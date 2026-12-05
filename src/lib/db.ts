@@ -95,6 +95,24 @@ function getSecret(): string {
   return process.env.AUTH_SECRET || "codebona-dev-secret-change-in-production";
 }
 
+/**
+ * True when no real AUTH_SECRET is configured and the built-in dev
+ * value is in use. Session cookies signed with the dev secret are
+ * forgeable by anyone who has read the public source, so production
+ * must set a real secret. Local dev is unaffected — this only
+ * reports the state; it never blocks sign-in.
+ */
+export const AUTH_SECRET_IS_DEFAULT = !process.env.AUTH_SECRET;
+
+if (
+  AUTH_SECRET_IS_DEFAULT &&
+  process.env.NODE_ENV === "production"
+) {
+  console.warn(
+    "[auth] AUTH_SECRET is not set — sessions are signed with the built-in dev secret. Set a real AUTH_SECRET in production."
+  );
+}
+
 export function signSessionToken(userId: string): string {
   const payload = Buffer.from(
     JSON.stringify({ uid: userId, iat: Date.now() })
