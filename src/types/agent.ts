@@ -29,9 +29,13 @@ export type TypingDisplay = "invisible" | "visible";
  *  element (keydown / keypress / keyup, correct key/code/modifiers,
  *  but isTrusted: false — they cannot leave the page or type into
  *  other apps). "memory" records them in memory only, for tests or
- *  when no editor is mounted. There is deliberately no "hid" value:
- *  a web page cannot be a HID device (see src/lib/hidKeyboard.ts). */
-export type KeyboardDriverId = "monaco" | "synthetic" | "memory";
+ *  when no editor is mounted. "tauri" is only available in the
+ *  desktop app: it forwards keystrokes to the Tauri shell, which
+ *  types them OS-level with enigo into the focused window (still
+ *  synthetic, not a trusted HID device — see src/lib/hidKeyboard.ts
+ *  and desktop/README.md). There is deliberately no "hid" value:
+ *  a web page cannot be a HID device. */
+export type KeyboardDriverId = "monaco" | "synthetic" | "memory" | "tauri";
 
 export interface SessionConfig {
   task: string;

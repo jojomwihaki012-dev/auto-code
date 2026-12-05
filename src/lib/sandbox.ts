@@ -1,15 +1,10 @@
 import fs from "fs/promises";
 import path from "path";
 import { FileNode } from "@/types/agent";
+import { workspaceRoot } from "@/lib/paths";
 
 export function getUserProjectDir(userId: string): string {
-  return path.join(
-    process.cwd(),
-    ".codebona-workspace",
-    "users",
-    userId,
-    "project"
-  );
+  return path.join(workspaceRoot(), "users", userId, "project");
 }
 
 export async function syncFilesToSandbox(

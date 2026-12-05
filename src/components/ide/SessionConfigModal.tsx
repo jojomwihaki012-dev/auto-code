@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { X, Sparkles, Clock, Coffee, AlertCircle, RefreshCw } from "lucide-react";
 import { AgentMode, CodingLength, KeyboardDriverId, SessionConfig } from "@/types/agent";
 import { KEYBOARD_DRIVERS } from "@/lib/keyboardAutomation";
+import { isTauriApp } from "@/lib/tauriBridge";
 import {
   MIN_SESSION_MINUTES,
   MAX_SESSION_MINUTES,
@@ -81,7 +82,11 @@ export function SessionConfigModal({
   // default (most reliable in this app); Synthetic dispatches real
   // DOM key events to the editor element (isTrusted: false — they
   // cannot leave the page). HID is shown disabled: a web page
-  // cannot create a trusted OS-level HID device.
+  // cannot create a trusted OS-level HID device. The "tauri"
+  // driver (OS-level typing via the desktop shell) is only offered
+  // inside the desktop app; in the browser it is hidden and the
+  // note below explains why.
+  const inTauri = isTauriApp();
   const [keyboardDriver, setKeyboardDriver] = useState<KeyboardDriverId>(
     initialConfig.keyboardDriver ?? "monaco"
   );
@@ -344,7 +349,9 @@ export function SessionConfigModal({
               Keyboard driver
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Keyboard driver">
-              {KEYBOARD_DRIVERS.map((option) => (
+              {KEYBOARD_DRIVERS.filter(
+                (option) => option.id !== "tauri" || inTauri
+              ).map((option) => (
                 <button
                   key={option.id}
                   type="button"
@@ -372,13 +379,14 @@ export function SessionConfigModal({
             </div>
             <div className="mt-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 opacity-60">
               <span className="block text-sm font-medium text-zinc-300">
-                HID — unavailable in web
+                {inTauri
+                  ? "Desktop typing — focus the target app first"
+                  : "HID — unavailable in web"}
               </span>
               <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
-                A browser page cannot create a trusted OS-level HID
-                device. Real HID typing needs the desktop app with its
-                native helper (Linux uinput, Windows SendInput, macOS
-                CGEvent) — see the guide.
+                {inTauri
+                  ? "The Desktop (Tauri) driver types OS-level into whatever window is focused — still synthetic, not a trusted HID device. Focus the app you want typed into before starting, and on macOS grant Accessibility permission. A browser page cannot create a trusted OS-level HID device."
+                  : "A browser page cannot create a trusted OS-level HID device. Real OS-level typing needs the desktop app (Tauri shell + enigo) — pick the Desktop (Tauri) driver there. See the guide."}
               </span>
             </div>
           </div>
