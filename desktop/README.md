@@ -91,21 +91,32 @@ folder (see below).
 ## Signing / notarisation — still needed for distribution
 
 This repo ships no certificates, no signing keys, and no
-auto-update. Before you distribute the app to other people:
+auto-update keys. The updater itself is now wired (see below), but
+signing a release needs accounts and certificates that do not exist
+yet. The full checklist — what to buy, the exact GitHub secret
+names, how to trigger a release, and how to verify a signed build
+— is in **[desktop/DISTRIBUTION.md](./DISTRIBUTION.md)**.
+
+Short version:
 
 - **macOS:** an Apple Developer ID Application certificate,
   `cargo tauri build` with signing configured, then notarisation
   (`xcrun notarytool`) and stapling. Without it, macOS Gatekeeper
   blocks the app on other machines ("cannot be opened because the
   developer cannot be verified").
-- **Windows:** a code-signing certificate (EV recommended) for the
-  `.msi`/`.exe`, otherwise SmartScreen warns. The Tauri `bundle`
-  config needs `windows.certificateThumbprint` and a signing
-  password at build time.
+- **Windows:** a code-signing certificate (or Azure Trusted
+  Signing) for the `.msi`/`.exe`, otherwise SmartScreen warns.
+  The workflow reads it from the `WINDOWS_CERTIFICATE` secret.
 - **Linux:** no signing is required for `.deb` / `.AppImage`
-  distribution; publish the package and its checksum.
-- **Auto-update:** not wired up. Tauri's updater plugin needs a
-  signing key and a hosted release feed; that is a follow-up.
+  distribution; publish the package and its checksum
+  (`node scripts/checksums.mjs`).
+- **Auto-update:** wired up now — the Rust side registers the
+  updater plugin, the config points at the GitHub Releases feed
+  with the app's public key, and the workspace checks on launch
+  (desktop only) and shows an "Update available" banner. It only
+  works once a release publishes a signed `latest.json`, which
+  needs the `TAURI_SIGNING_PRIVATE_KEY` secret in CI (the private
+  key itself lives outside the repo — see DISTRIBUTION.md).
 
 ## Typing into other apps (the "Desktop (Tauri)" driver)
 

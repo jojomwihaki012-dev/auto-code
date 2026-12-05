@@ -44,10 +44,34 @@
         ]
       }
     },
+    "macOS": {
+      "entitlements": "entitlements.plist",
+      "minimumSystemVersion": "10.15",
+      "signingIdentity": null
+    },
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "wix": {
+        "language": "en-US"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
     "resources": [
       "resources/next-app/**/*"
     ],
     "targets": "all"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "RWSUZMXBIgNyW+4m5O8syZhaYiz1drkonVqNL9eUCfDy9hwXrUZVqp6",
+      "endpoints": [
+        "https://github.com/jojomwihaki012-dev/auto-code/releases/latest/download/latest.json"
+      ]
+    }
   },
   "identifier": "com.codebona.ai",
   "productName": "CodeBona AI",

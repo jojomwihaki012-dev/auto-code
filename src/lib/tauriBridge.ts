@@ -84,8 +84,7 @@ export async function tauriGetServerStatus(): Promise<{
 }
 
 /** Listen for tray / menu actions from the desktop shell. Returns an
- *  unlisten function. No-op (returns a no-op unlisten) in the browser. */
-export function onDesktopAction(
+ *  unlisten function. No-op (returns a no-op unlisten) in the browser. */export function onDesktopAction(
   handler: (action: DesktopAction) => void
 ): () => void {
   if (!isTauriApp()) return () => {};
@@ -108,4 +107,61 @@ export function onDesktopAction(
     cancelled = true;
     unlisten?.();
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Auto-update (Tauri updater plugin, desktop only)                    */
+/*                                                                     */
+/* The Rust side registers the updater plugin and tauri.conf.json      */
+/* points it at the GitHub Releases feed                               */
+/* (…/releases/latest/download/latest.json) with the public key        */
+/* generated for this app. Until a release is published with a         */
+/* signed latest.json, `check()` finds nothing — that is the           */
+/* expected state, not an error. The private key is NOT in the         */
+/* repo: it lives outside the checkout (see desktop/DISTRIBUTION.md)   */
+/* and is only used by CI, from the TAURI_SIGNING_PRIVATE_KEY          */
+/* secret, to sign the update artefacts.                               */
+/* ------------------------------------------------------------------ */
+
+export interface AppUpdateInfo {
+  version: string;
+  date: string | null;
+  body: string | null;
+}
+
+/** Check the GitHub Releases feed for a newer signed version.
+ *  Desktop only — returns null in the browser, when no update is
+ *  available, when no release feed exists yet, or on any error. */
+export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
+  if (!isTauriApp()) return null;
+  try {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const update = await check();
+    if (!update) return null;
+    return {
+      version: update.version,
+      date: update.date ?? null,
+      body: update.body ?? null,
+    };
+  } catch (err) {
+    console.warn("[tauri] update check failed:", err);
+    return null;
+  }
+}
+
+/** Download and install the update found by checkForAppUpdate, then
+ *  relaunch the app. Desktop only. Returns false in the browser or
+ *  when there is nothing to install. */
+export async function installAppUpdate(): Promise<boolean> {
+  if (!isTauriApp()) return false;
+  try {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const update = await check();
+    if (!update) return false;
+    await update.downloadAndInstall();
+    return true;
+  } catch (err) {
+    console.warn("[tauri] update install failed:", err);
+    return false;
+  }
 }
