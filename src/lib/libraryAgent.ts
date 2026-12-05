@@ -1,5 +1,6 @@
 import libraryData from "../../codebona-library-agent.json";
-import type { CodingLength } from "@/types/agent";
+import type { CodingLength, TypingSpeed } from "@/types/agent";
+import { estimateFileSeconds } from "@/lib/timeEstimates";
 
 export interface LibraryRecipeStep {
   id: string;
@@ -142,8 +143,6 @@ export function findLibrarySteps(
       ? taskDescription.trim().slice(0, 45) + "..."
       : taskDescription.trim();
 
-  const templates = libraryData.templates as Record<string, string>;
-
   const matched = (libraryData.recipes as RecipeShape[]).filter((recipe) =>
     recipe.keywords.some((kw) => query.includes(kw.toLowerCase()))
   );
@@ -155,39 +154,132 @@ export function findLibrarySteps(
 
   const steps: LibraryRecipeStep[] = [];
   for (const recipe of matched) {
-    // Short: the original short template / inline content.
-    // Long (default) / Full: the expanded long file, falling back
-    // to the short content for any recipe that has none.
-    const shortContent =
-      recipe.content ?? templates[recipe.template ?? ""] ?? "";
-    const primary =
-      length === "short"
-        ? shortContent
-        : recipe.longContent ?? shortContent;
-    steps.push({
+    // Placeholders are filled here; getRecipeSteps builds the same
+    // steps unfilled, so the two stay in sync by construction.
+    for (const step of getRecipeSteps(recipe.id, length)) {
+      steps.push({ ...step, content: fill(step.content) });
+    }
+  }
+  return steps;
+}
+
+/**
+ * The steps for one recipe at a given length — primary file, plus
+ * its supporting files in Full mode — with the raw (unfilled)
+ * content. `findLibrarySteps` builds on this and fills the
+ * placeholders; the estimates below use it directly. Lengths are
+ * the raw lengths: filling adds at most a few dozen characters
+ * (the project title), far below the rounding of any estimate.
+ */
+export function getRecipeSteps(
+  recipeId: string,
+  length: CodingLength = "long"
+): LibraryRecipeStep[] {
+  const templates = libraryData.templates as Record<string, string>;
+  const recipe = (libraryData.recipes as RecipeShape[]).find(
+    (r) => r.id === recipeId
+  );
+  if (!recipe) return [];
+  // Short: the original short template / inline content.
+  // Long (default) / Full: the expanded long file, falling back
+  // to the short content for any recipe that has none.
+  const shortContent =
+    recipe.content ?? templates[recipe.template ?? ""] ?? "";
+  const primary =
+    length === "short" ? shortContent : recipe.longContent ?? shortContent;
+  const steps: LibraryRecipeStep[] = [
+    {
       id: recipe.id,
       recipeId: recipe.id,
       title: recipe.title,
       filePath: recipe.filePath,
       language: recipe.language,
-      content: fill(primary),
-    });
-    // Full project: type the supporting files after the primary
-    // file, in order. They carry the same recipe id (via the step
-    // id prefix) so the task is only marked done once they are all
-    // complete — see isLastStepForRecipeId.
-    if (length === "full") {
-      (recipe.extraFiles ?? []).forEach((extra, i) => {
-        steps.push({
-          id: `${recipe.id}-extra-${i}`,
-          recipeId: recipe.id,
-          title: `${recipe.title} — ${extra.filePath}`,
-          filePath: extra.filePath,
-          language: extra.language,
-          content: fill(extra.content),
-        });
+      content: primary,
+    },
+  ];
+  // Full project: type the supporting files after the primary
+  // file, in order. They carry the same recipe id (via the step
+  // id prefix) so the task is only marked done once they are all
+  // complete — see isLastStepForRecipeId.
+  if (length === "full") {
+    (recipe.extraFiles ?? []).forEach((extra, i) => {
+      steps.push({
+        id: `${recipe.id}-extra-${i}`,
+        recipeId: recipe.id,
+        title: `${recipe.title} — ${extra.filePath}`,
+        filePath: extra.filePath,
+        language: extra.language,
+        content: extra.content,
       });
-    }
+    });
   }
   return steps;
+}
+
+/**
+ * First recipe whose keywords appear in a task description — the
+ * same matching `findLibrarySteps` uses. Null for free-text /
+ * Live tasks, which have no library recipe and therefore no
+ * per-file estimate.
+ */
+export function findRecipeForTask(
+  taskDescription: string
+): { id: string; title: string; filePath: string } | null {
+  const query = taskDescription.trim().toLowerCase();
+  if (!query) return null;
+  const recipe = (libraryData.recipes as RecipeShape[]).find((r) =>
+    r.keywords.some((kw) => query.includes(kw.toLowerCase()))
+  );
+  return recipe
+    ? { id: recipe.id, title: recipe.title, filePath: recipe.filePath }
+    : null;
+}
+
+export interface RecipeFileEstimate {
+  filePath: string;
+  chars: number;
+  lines: number;
+  /** Estimated seconds to type this file (see timeEstimates). */
+  seconds: number;
+}
+
+export interface RecipeEstimate {
+  recipeId: string;
+  title: string;
+  files: RecipeFileEstimate[];
+  totalSeconds: number;
+  totalChars: number;
+  totalLines: number;
+}
+
+/**
+ * Per-file and total time estimate for one recipe at a given
+ * length and speed. Null when the recipe does not exist. Every
+ * number here comes from the shared estimator in
+ * src/lib/timeEstimates.ts, so it agrees with the live ETA.
+ */
+export function getRecipeEstimate(
+  recipeId: string,
+  length: CodingLength,
+  speed: TypingSpeed,
+  humanMode: boolean
+): RecipeEstimate | null {
+  const recipe = (libraryData.recipes as RecipeShape[]).find(
+    (r) => r.id === recipeId
+  );
+  if (!recipe) return null;
+  const files = getRecipeSteps(recipeId, length).map((step) => ({
+    filePath: step.filePath,
+    chars: step.content.length,
+    lines: step.content.split("\n").length,
+    seconds: estimateFileSeconds(step.content.length, speed, humanMode),
+  }));
+  return {
+    recipeId,
+    title: recipe.title,
+    files,
+    totalSeconds: files.reduce((t, f) => t + f.seconds, 0),
+    totalChars: files.reduce((t, f) => t + f.chars, 0),
+    totalLines: files.reduce((t, f) => t + f.lines, 0),
+  };
 }
