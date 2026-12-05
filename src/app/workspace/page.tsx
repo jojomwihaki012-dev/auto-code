@@ -59,9 +59,12 @@ import {
   type MonacoLikeEditor,
 } from "@/lib/keyboardAutomation";
 import {
+  checkForAppUpdate,
+  installAppUpdate,
   isTauriApp,
   onDesktopAction,
   tauriSetAlwaysOnTop,
+  type AppUpdateInfo,
 } from "@/lib/tauriBridge";
 import {
   KEEP_ALIVE_INTERVAL_MS,
@@ -211,6 +214,11 @@ export default function CodeBonaIDEPage() {
   // inside the desktop app.
   const [inTauri, setInTauri] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  // Desktop auto-update (Tauri only): set once, on mount, when the
+  // GitHub Releases feed reports a newer signed version. Until a
+  // release is published with a signed latest.json this stays null.
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const alwaysOnTopRef = useRef(false);
   const [keepAliveState, setKeepAliveState] =
     useState<KeepAliveState>("off");
@@ -1609,6 +1617,12 @@ export default function CodeBonaIDEPage() {
     // pattern this file uses elsewhere for cascading renders).
     queueMicrotask(() => setInTauri(isTauriApp()));
     if (!isTauriApp()) return;
+    // Desktop auto-update check (once, on mount): the updater feed
+    // is the GitHub Releases latest.json; until a signed release
+    // exists this simply finds nothing.
+    void checkForAppUpdate().then((update) => {
+      if (update) setAppUpdate(update);
+    });
     return onDesktopAction((action) => {
       const h = desktopHandlersRef.current;
       if (action === "start-coding") {
@@ -2573,6 +2587,44 @@ export default function CodeBonaIDEPage() {
           step, characters typed / total, ETA at the current speed,
           and the queued steps. */}
       {liveProgress && <LiveProgressBar progress={liveProgress} />}
+
+      {/* Desktop app update available — normal workspace only,
+          desktop only. The updater feed is GitHub Releases; the
+          banner only appears when a newer signed version exists. */}
+      {appUpdate && (
+        <div
+          role="alert"
+          className="mx-3 mt-3 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <p className="text-sm text-sky-100">
+            <strong>CodeBona AI {appUpdate.version} is available.</strong>{" "}
+            You are running an older desktop version.
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={installingUpdate}
+              onClick={() => {
+                setInstallingUpdate(true);
+                void installAppUpdate().then((ok) => {
+                  if (ok) setAppUpdate(null);
+                  else setInstallingUpdate(false);
+                });
+              }}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer disabled:opacity-50"
+            >
+              {installingUpdate ? "Installing…" : "Download & install"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppUpdate(null)}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Resume an interrupted session — shown in the normal
           workspace only (never in code-only mode, where no words

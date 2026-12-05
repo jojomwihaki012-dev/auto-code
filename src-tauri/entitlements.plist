@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Outgoing network: the webview fetches the local sidecar
+	     (127.0.0.1:3100) and the updater checks GitHub Releases. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Incoming network: the bundled Next.js sidecar binds a
+	     localhost listener (127.0.0.1, first free port near 3100).
+	     Without this the sandboxed app cannot listen at all. -->
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<!-- WebKit JavaScript JIT: WKWebView (the Tauri webview) needs
+	     JIT-compiled code. Without these two, the editor and the
+	     app's JS either crawl or crash on arm64 Macs. This is the
+	     standard Tauri webview set — it does not grant the app
+	     arbitrary unsigned code execution beyond the JIT. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>
