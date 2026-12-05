@@ -17,6 +17,11 @@ import {
 } from "@/lib/demoAgent";
 import { findLibrarySteps, isLastStepForRecipeId, listLibraryRecipes, pickNextLibraryTask } from "@/lib/libraryAgent";
 import {
+  loadActualTimes,
+  recordActualTime,
+  type ActualTimeMap,
+} from "@/lib/actualTimes";
+import {
   loadTaskHistory,
   recordTaskCompleted,
   resetTaskCycle,
@@ -446,6 +451,20 @@ export default function CodeBonaIDEPage() {
   const typingPlanStepIdRef = useRef<string | null>(null);
   const typingEventIndexRef = useRef(0);
   const typedSoFarRef = useRef("");
+  // Wall-clock start of the file currently being typed, for the
+  // measured per-file time ("Took …" in the Task Library). Set
+  // when a fresh typing plan is built for a step; null when the
+  // step was resumed after a reload — the first part of its
+  // typing happened in an earlier session, so a partial
+  // measurement would understate it and no actual is recorded.
+  const stepStartedAtRef = useRef<number | null>(null);
+  // Measured per-file typing times, loaded from localStorage.
+  // Loaded in a microtask (not synchronously in the effect body)
+  // to match the file's setState-in-effect lint rule.
+  const [actualTimes, setActualTimes] = useState<ActualTimeMap>({});
+  useEffect(() => {
+    queueMicrotask(() => setActualTimes(loadActualTimes()));
+  }, []);
   const editorRef = useRef<MonacoLikeEditor | null>(null);
   const keyboardDriverInstanceRef = useRef<KeyboardDriver | null>(null);
   // What the current instance was built for, so getKeyboardDriver()
@@ -1515,6 +1534,10 @@ export default function CodeBonaIDEPage() {
     typingPlanStepIdRef.current = step.id;
     typingEventIndexRef.current = 0;
     typedSoFarRef.current = resumeFrom;
+    // Resumed after an interruption: part of this file was typed
+    // in an earlier session, so no measured time is recorded for
+    // it — the estimate is shown instead (see stepStartedAtRef).
+    stepStartedAtRef.current = null;
     typingStopRef.current = false;
     typingPausedRef.current = false;
     userPausedRef.current = false;
@@ -2055,6 +2078,9 @@ export default function CodeBonaIDEPage() {
             typingPlanStepIdRef.current = currentStep.id;
             typingEventIndexRef.current = 0;
             typedSoFarRef.current = "";
+            // First keystroke of this file starts now — the
+            // measured time for the Task Library ("Took …").
+            stepStartedAtRef.current = Date.now();
           }
           if (typingPausedRef.current) {
             timeoutId = setTimeout(tickDemo, 200);
@@ -2173,6 +2199,29 @@ export default function CodeBonaIDEPage() {
             filesDone: prev.filesDone + 1,
             charsTyped: prev.charsTyped + fullCode.length,
           }));
+          // Measured time for this file ("Took …" in the Task
+          // Library): wall-clock from its first keystroke,
+          // including any pauses or breaks mid-file. Only when
+          // Human Mode typed it in this session from the start
+          // (stepStartedAtRef is null for resumed files) and the
+          // step belongs to a library recipe.
+          if (
+            humanModeRef.current &&
+            currentStep.recipeId &&
+            stepStartedAtRef.current !== null
+          ) {
+            setActualTimes(
+              recordActualTime(
+                currentStep.recipeId,
+                currentStep.filePath,
+                (Date.now() - stepStartedAtRef.current) / 1000,
+                fullCode.length,
+                typingSpeedRef.current,
+                codingLengthRef.current
+              )
+            );
+            stepStartedAtRef.current = null;
+          }
           if (
             currentStep.recipeId &&
             isLastStepForRecipeId(
@@ -2830,6 +2879,10 @@ export default function CodeBonaIDEPage() {
               previewHtml={previewHtml}
               libraryTasks={libraryTasks}
               taskCycle={taskCycle}
+              typingSpeed={typingSpeed}
+              humanMode={humanModeEnabled}
+              codingLength={codingLength}
+              actualTimes={actualTimes}
             />
           </div>
         )}
@@ -2876,6 +2929,8 @@ export default function CodeBonaIDEPage() {
         isRunning={status === "working" || status === "break" || status === "paused"}
         onClose={() => setIsConfigOpen(false)}
         onStart={handleStartSession}
+        typingSpeed={typingSpeed}
+        humanMode={humanModeEnabled}
       />
 
       <FullScreenCodingMode

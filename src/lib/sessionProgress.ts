@@ -1,12 +1,25 @@
 // Helpers for the Live progress indicator (src/components/ide/LiveProgressBar.tsx).
 // Pure functions — no React, no I/O — so they are easy to unit-check.
+//
+// The time math lives in src/lib/timeEstimates.ts and is shared
+// with the Task Library and the session planner: the live ETA
+// uses the same calibrated effective typing rates as the
+// per-file estimates, so the two never disagree wildly.
 
-import { HUMAN_TYPING_PRESETS } from "@/lib/humanTyping";
+import {
+  EFFECTIVE_CHARS_PER_SECOND,
+  estimateRemainingSeconds,
+} from "@/lib/timeEstimates";
 import type { TypingSpeed } from "@/types/agent";
 
-/** Human typing speed in characters per second: ~5 chars per word. */
+/**
+ * Effective human typing speed in characters per second —
+ * calibrated from the real typing plan, not the nominal WPM
+ * (see src/lib/timeEstimates.ts). Slow ≈ 2.0, Natural ≈ 3.5,
+ * Fast ≈ 5.1.
+ */
 export function charsPerSecond(speed: TypingSpeed): number {
-  return (HUMAN_TYPING_PRESETS[speed].wpm * 5) / 60;
+  return EFFECTIVE_CHARS_PER_SECOND[speed];
 }
 
 /** Seconds left to type `charsLeft` characters at this speed. */
@@ -15,10 +28,7 @@ export function estimateSecondsRemaining(
   speed: TypingSpeed,
   humanMode: boolean
 ): number {
-  if (!humanMode) return 0; // Instant apply — no wait.
-  const cps = charsPerSecond(speed);
-  if (cps <= 0) return 0;
-  return Math.max(0, Math.ceil(charsLeft / cps));
+  return estimateRemainingSeconds(charsLeft, speed, humanMode);
 }
 
 /** "12m 34s", "45s", or "1h 5m" — never a raw second count. */
