@@ -18,11 +18,18 @@
  * follow-up, where a native helper — running outside the browser,
  * with the user's explicit permission — can do this properly.
  *
- * No native helper is bundled here, and none is installed by the
- * web app: adding one would mean a native module or a separate
- * signed binary (see HID_DESIGN below), which is the desktop exe's
- * job, not the web app's. Do not add a kernel driver, do not bypass
- * OS security, and do not claim the web app is a HID device.
+ * No native helper is bundled with the web app, and none is
+ * installed by it: adding one would mean a native module or a
+ * separate signed binary (see HID_DESIGN below), which is the
+ * desktop exe's job, not the web app's. The desktop shell
+ * (desktop/ — a Tauri app) now ships that helper: its Rust side
+ * types OS-level with enigo through Tauri commands, wired in as
+ * the "tauri" keyboard driver (see keyboardAutomation.ts). That is
+ * still synthetic input, not a trusted HID device — enigo cannot
+ * make isTrusted=true keystrokes either — and it types into
+ * whatever window is focused, so the user must focus the target
+ * app first. Do not add a kernel driver, do not bypass OS
+ * security, and do not claim the web app is a HID device.
  */
 
 export type HidKey =
@@ -118,6 +125,11 @@ export function getHidKeyboardDriver(): HidKeyboardDriver {
 export const HID_DESIGN = {
   principle:
     "The helper runs outside the browser, is launched and permitted by the user, and types only into the app the user explicitly targeted.",
+  desktop: {
+    mechanism: "Tauri shell + enigo (desktop/)",
+    status:
+      "Implemented as the 'tauri' keyboard driver: the desktop app's Rust side calls enigo to type OS-level keystrokes into the focused window, on the user's explicit trigger only. Still synthetic input, not a trusted HID device; macOS needs an Accessibility grant, Windows/Linux need no signing for local use (distribution signing is a separate step).",
+  },
   linux: {
     mechanism: "uinput (/dev/uinput)",
     needs: [

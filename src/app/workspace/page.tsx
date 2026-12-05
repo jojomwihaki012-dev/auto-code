@@ -59,6 +59,11 @@ import {
   type MonacoLikeEditor,
 } from "@/lib/keyboardAutomation";
 import {
+  isTauriApp,
+  onDesktopAction,
+  tauriSetAlwaysOnTop,
+} from "@/lib/tauriBridge";
+import {
   KEEP_ALIVE_INTERVAL_MS,
   KEEP_ALIVE_STALE_MS,
   SilentAudioFallback,
@@ -200,6 +205,13 @@ export default function CodeBonaIDEPage() {
   const [keyboardDriver, setKeyboardDriver] =
     useState<KeyboardDriverId>("monaco");
   const keyboardDriverRef = useRef<KeyboardDriverId>("monaco");
+  // Desktop shell (Tauri): set from an effect once mounted, so the
+  // server render and the first client render agree (no hydration
+  // mismatch). The tray menu and the always-on-top pin only exist
+  // inside the desktop app.
+  const [inTauri, setInTauri] = useState(false);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  const alwaysOnTopRef = useRef(false);
   const [keepAliveState, setKeepAliveState] =
     useState<KeepAliveState>("off");
   const [lastHeartbeatAt, setLastHeartbeatAt] = useState<number | null>(null);
@@ -1569,6 +1581,61 @@ export default function CodeBonaIDEPage() {
     }
   };
 
+  // Desktop shell (Tauri) only: tray / menu actions and the
+  // always-on-top pin. The tray menu emits "desktop-action"
+  // events; Start opens the session config when idle (or resumes
+  // a paused session), Pause toggles pause/resume, Stop stops.
+  // Handlers are read through refs so the subscription is created
+  // once and never goes stale. No-op in the browser.
+  const desktopHandlersRef = useRef({
+    status,
+    handlePauseSession,
+    handleResumeSession,
+    handleStopSession,
+  });
+  // Keep the tray-action handlers fresh after every render, so the
+  // once-created subscription never calls a stale closure.
+  useEffect(() => {
+    desktopHandlersRef.current = {
+      status,
+      handlePauseSession,
+      handleResumeSession,
+      handleStopSession,
+    };
+  });
+  useEffect(() => {
+    // Deferred to a microtask so the effect only schedules the
+    // state update instead of setting it synchronously (the same
+    // pattern this file uses elsewhere for cascading renders).
+    queueMicrotask(() => setInTauri(isTauriApp()));
+    if (!isTauriApp()) return;
+    return onDesktopAction((action) => {
+      const h = desktopHandlersRef.current;
+      if (action === "start-coding") {
+        if (h.status === "idle") setIsConfigOpen(true);
+        else if (h.status === "paused") h.handleResumeSession();
+      } else if (action === "pause-coding") {
+        if (h.status === "working" || h.status === "break")
+          h.handlePauseSession();
+        else if (h.status === "paused") h.handleResumeSession();
+      } else if (action === "stop-coding") {
+        h.handleStopSession();
+      } else if (action === "toggle-always-on-top") {
+        const next = !alwaysOnTopRef.current;
+        alwaysOnTopRef.current = next;
+        setAlwaysOnTop(next);
+        tauriSetAlwaysOnTop(next);
+      }
+    });
+  }, []);
+
+  const handleToggleAlwaysOnTop = () => {
+    const next = !alwaysOnTopRef.current;
+    alwaysOnTopRef.current = next;
+    setAlwaysOnTop(next);
+    tauriSetAlwaysOnTop(next);
+  };
+
   const handleUploadFile = (fileName: string, content: string) => {
     const filePath = `uploads/${fileName}`;
     const language = detectLanguage(fileName);
@@ -2492,6 +2559,9 @@ export default function CodeBonaIDEPage() {
         onPause={handlePauseSession}
         onResume={handleResumeSession}
         onStop={handleStopSession}
+        isDesktop={inTauri}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
         keepAliveEnabled={keepAliveEnabled}
         keepAliveState={keepAliveState}
         lastHeartbeatAt={lastHeartbeatAt}

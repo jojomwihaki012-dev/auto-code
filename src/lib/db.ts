@@ -2,8 +2,9 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { dataDir } from "@/lib/paths";
 
-const DB_DIR = path.join(process.cwd(), "data");
+const DB_DIR = dataDir();
 const DB_FILE = path.join(DB_DIR, "codebona-db.json");
 const SESSION_COOKIE = "codebona_session";
 

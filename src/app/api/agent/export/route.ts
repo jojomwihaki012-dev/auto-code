@@ -4,6 +4,7 @@ import path from "path";
 import JSZip from "jszip";
 import { getSessionUser } from "@/lib/db";
 import { FileNode } from "@/types/agent";
+import { workspaceRoot } from "@/lib/paths";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -12,8 +13,7 @@ export async function GET() {
   }
 
   const stateFile = path.join(
-    process.cwd(),
-    ".codebona-workspace",
+    workspaceRoot(),
     "users",
     user.id,
     ".codebona-state.json"

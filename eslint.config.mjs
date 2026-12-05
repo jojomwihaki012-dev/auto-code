@@ -15,6 +15,11 @@ const eslintConfig = defineConfig([
     // Self-hosted Monaco assets (copied from node_modules at build
     // time by scripts/copy-monaco.mjs) — third-party, never linted.
     "public/monaco/**",
+    // Desktop packaging artefacts (copied standalone server +
+    // node_modules, Rust build output) — never linted.
+    "src-tauri/resources/**",
+    "src-tauri/target/**",
+    "src-tauri/gen/**",
   ]),
 ]);
 

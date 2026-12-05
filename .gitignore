@@ -60,3 +60,10 @@ next-env.d.ts
 /visual-check-keep-alive/
 /visual-check-hid/
 /visual-check-productive/
+
+# Tauri desktop shell build output + packaged Next.js standalone copy
+/src-tauri/target/
+/src-tauri/gen/
+/src-tauri/resources/next-app/*
+!/src-tauri/resources/next-app/.gitkeep
+!/src-tauri/resources/next-app/README.txt
