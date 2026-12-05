@@ -154,7 +154,9 @@ export interface KeyboardDriver {
 
 /** The drivers the workspace settings can pick. "hid" is deliberately
  *  not one of them: a web page cannot be a HID device (see hidKeyboard.ts),
- *  so it is shown as unavailable in the settings instead of selectable. */
+ *  so it is shown as unavailable in the settings instead of selectable.
+ *  "tauri" is only selectable inside the desktop app — the settings
+ *  modal hides it in the browser. */
 export const KEYBOARD_DRIVERS: {
   id: KeyboardDriverId;
   label: string;
@@ -175,10 +177,20 @@ export const KEYBOARD_DRIVERS: {
     label: "In-memory",
     desc: "No editor — keystrokes are recorded in memory only (tests / no editor mounted).",
   },
+  {
+    id: "tauri",
+    label: "Desktop (Tauri)",
+    desc: "OS-level typing via the desktop shell (enigo) into the focused window — desktop app only.",
+  },
 ];
 
 export function isKeyboardDriverId(value: unknown): value is KeyboardDriverId {
-  return value === "monaco" || value === "synthetic" || value === "memory";
+  return (
+    value === "monaco" ||
+    value === "synthetic" ||
+    value === "memory" ||
+    value === "tauri"
+  );
 }
 
 export interface MonacoLikeEditor {
@@ -630,6 +642,82 @@ export class InMemoryKeyboardDriver implements KeyboardDriver {
   find(): void {}
 }
 
+/**
+ * Desktop driver: forwards keystrokes to the Tauri shell, which
+ * types them OS-level (enigo) into the currently focused window.
+ * Honest limits: enigo input is OS-level but still synthetic — it
+ * is NOT a trusted HID device, and it types into whatever window
+ * happens to be focused, so the user must focus the target app
+ * first (the settings modal says so). In the browser every method
+ * is a no-op with a warning, so picking this driver outside the
+ * desktop app can never silently eat keystrokes — the file state is
+ * still updated by the caller from the typing events, exactly as
+ * with the other drivers. Human pacing (delays, bursts, typo +
+ * correction) is done by the caller before each keystroke, so the
+ * Rust side just types what it is given, one key at a time.
+ */
+export class TauriKeyboardDriver implements KeyboardDriver {
+  private warned = false;
+
+  private warnOnce(): boolean {
+    if (typeof window === "undefined") return false;
+    if ("__TAURI_INTERNALS__" in window) return true;
+    if (!this.warned) {
+      this.warned = true;
+      console.warn(
+        "[tauri] Desktop driver selected outside the desktop app — " +
+          "keystrokes will not reach any window. Run CodeBona AI from " +
+          "the desktop app to type OS-level."
+      );
+    }
+    return false;
+  }
+
+  focus(): void {
+    // OS focus is the user's job: focus the target app first.
+  }
+  moveCursor(): void {
+    // The caret lives in the target app; nothing to move here.
+  }
+  typeChar(char: string): void {
+    if (!this.warnOnce()) return;
+    // Dynamic import keeps the Tauri API out of the web bundle.
+    void import("@/lib/tauriBridge").then(({ tauriTypeText }) =>
+      tauriTypeText(char)
+    );
+  }
+  backspace(): void {
+    if (!this.warnOnce()) return;
+    void import("@/lib/tauriBridge").then(({ tauriPressKey }) =>
+      tauriPressKey("Backspace")
+    );
+  }
+  pressKey(key: KeyboardKey): void {
+    if (!this.warnOnce()) return;
+    void import("@/lib/tauriBridge").then(({ tauriPressKey }) =>
+      tauriPressKey(key)
+    );
+  }
+  save(): void {
+    if (!this.warnOnce()) return;
+    void import("@/lib/tauriBridge").then(({ tauriPressShortcut }) =>
+      tauriPressShortcut("save")
+    );
+  }
+  undo(): void {
+    if (!this.warnOnce()) return;
+    void import("@/lib/tauriBridge").then(({ tauriPressShortcut }) =>
+      tauriPressShortcut("undo")
+    );
+  }
+  find(): void {
+    if (!this.warnOnce()) return;
+    void import("@/lib/tauriBridge").then(({ tauriPressShortcut }) =>
+      tauriPressShortcut("find")
+    );
+  }
+}
+
 /** Build the driver for a settings id. Unknown ids fall back to
  *  Monaco (the default), never to a driver that does not exist. */
 export function createKeyboardDriver(
@@ -642,6 +730,8 @@ export function createKeyboardDriver(
       return new SyntheticKeyboardDriver(editor, resolveTarget);
     case "memory":
       return new InMemoryKeyboardDriver();
+    case "tauri":
+      return new TauriKeyboardDriver();
     case "monaco":
     default:
       return new MonacoKeyboardDriver(editor);

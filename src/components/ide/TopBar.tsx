@@ -12,6 +12,7 @@ import {
   Cpu,
   Download,
   FolderSync,
+  Pin,
   Plug,
   Terminal as TerminalIcon,
   PanelLeft,
@@ -48,6 +49,12 @@ interface TopBarProps {
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
+  /** Desktop shell (Tauri) only: show the always-on-top pin. The
+      pin keeps the window above other apps while code-only mode
+      is on screen. Absent in the browser. */
+  isDesktop?: boolean;
+  alwaysOnTop?: boolean;
+  onToggleAlwaysOnTop?: () => void;
   /** Keep-alive status (normal workspace only — never shown in
       code-only mode, where no words are on screen). */
   keepAliveEnabled?: boolean;
@@ -113,6 +120,9 @@ export function TopBar({
   onPause,
   onResume,
   onStop,
+  isDesktop = false,
+  alwaysOnTop = false,
+  onToggleAlwaysOnTop,
   keepAliveEnabled = true,
   keepAliveState = "off",
   lastHeartbeatAt = null,
@@ -284,6 +294,26 @@ export function TopBar({
 
         <div className="flex items-center gap-1.5 shrink-0">
           {saveIndicator}
+          {isDesktop && (
+            <button
+              type="button"
+              onClick={onToggleAlwaysOnTop}
+              aria-pressed={alwaysOnTop}
+              title={
+                alwaysOnTop
+                  ? "Always on top: on (click to turn off)"
+                  : "Always on top: off (keep this window above other apps)"
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] transition cursor-pointer ${
+                alwaysOnTop
+                  ? "bg-cyan-600/20 text-cyan-300"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Pin className="h-3 w-3" />
+              <span className="hidden sm:inline">On top</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onTogglePanels}

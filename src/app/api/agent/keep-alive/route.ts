@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import { checkUserAccess, getSessionUser } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { workspaceRoot } from "@/lib/paths";
 
 /**
  * Coding activity keep-alive heartbeat.
@@ -33,8 +34,7 @@ interface KeepAliveFile {
 
 function getKeepAliveFile(userId: string) {
   return path.join(
-    process.cwd(),
-    ".codebona-workspace",
+    workspaceRoot(),
     "users",
     userId,
     "keep-alive.json"

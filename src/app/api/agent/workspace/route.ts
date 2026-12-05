@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
 import { getSessionUser } from "@/lib/db";
+import { workspaceRoot } from "@/lib/paths";
 
 function getUserStateFile(userId: string) {
   return path.join(
-    process.cwd(),
-    ".codebona-workspace",
+    workspaceRoot(),
     "users",
     userId,
     ".codebona-state.json"

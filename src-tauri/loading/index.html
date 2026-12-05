@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CodeBona AI</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07070b; color: #e4e4e7;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center; }
+  .box { text-align: center; max-width: 420px; padding: 24px; }
+  .mark { width: 64px; height: 64px; border-radius: 16px; background: #7c3aed;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 26px; font-weight: 700; color: #fff; }
+  h1 { font-size: 20px; margin: 16px 0 8px; }
+  p { font-size: 14px; color: #a1a1aa; line-height: 1.5; }
+  .spin { width: 28px; height: 28px; margin: 20px auto 0; border-radius: 50%;
+    border: 3px solid #27272a; border-top-color: #a855f7;
+    animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="mark">&lt;/&gt;</div>
+    <h1>CodeBona AI</h1>
+    <p>Starting the local coding server&hellip; The workspace opens here
+    as soon as it answers. If this screen stays for more than a minute,
+    check <code>codebona-server.log</code> in the app-data folder
+    (see desktop/README.md).</p>
+    <div class="spin"></div>
+  </div>
+</body>
+</html>

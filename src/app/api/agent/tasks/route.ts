@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import { getSessionUser } from "@/lib/db";
 import { listLibraryRecipes } from "@/lib/libraryAgent";
+import { workspaceRoot } from "@/lib/paths";
 
 /**
  * Persistent task record — which library coding tasks the agent has
@@ -23,8 +24,7 @@ interface TaskFile {
 
 function getUserTasksFile(userId: string) {
   return path.join(
-    process.cwd(),
-    ".codebona-workspace",
+    workspaceRoot(),
     "users",
     userId,
     "tasks.json"
