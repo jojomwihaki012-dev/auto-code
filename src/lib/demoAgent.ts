@@ -419,9 +419,19 @@ export function upsertFileInTree(
 
     if (isLeaf) {
       if (existingIndex >= 0) {
-        return nodes.map((n, idx) =>
-          idx === existingIndex ? { ...n, content, language } : n
-        );
+        return nodes.map((n, idx) => {
+          if (idx !== existingIndex) return n;
+          // Bump the content revision only when the content actually
+          // changed: the save guard uses it to tell a newer version
+          // from a stale snapshot of the same file.
+          const changed = n.content !== content;
+          return {
+            ...n,
+            content,
+            language,
+            rev: changed ? (n.rev ?? 0) + 1 : n.rev,
+          };
+        });
       }
       return [
         ...nodes,
@@ -432,6 +442,7 @@ export function upsertFileInTree(
           type: "file",
           language,
           content,
+          rev: 1,
         },
       ];
     }
@@ -478,4 +489,68 @@ export function findFileByPath(
     }
   }
   return null;
+}
+
+/** Flat map of file path -> file node for a tree (folders excluded). */
+function flattenFiles(tree: FileNode[]): Map<string, FileNode> {
+  const out = new Map<string, FileNode>();
+  const walk = (nodes: FileNode[]) => {
+    for (const n of nodes) {
+      if (n.type === "file") out.set(n.path, n);
+      else if (n.children) walk(n.children);
+    }
+  };
+  walk(tree);
+  return out;
+}
+
+/**
+ * Save guard: merge a files tree about to be POSTed (`incoming`)
+ * against the last tree successfully saved (`lastSaved`), so a save
+ * carrying an older version of a file never overwrites the newer
+ * one already on the server.
+ *
+ * Why this exists: several saves are built from snapshots that can
+ * lag the live state by a tick — `flushSaveSoon` fires in the same
+ * tick as the `setFiles` that triggered it (the snapshot ref only
+ * updates after the render), and the file-completion trailing saves
+ * are built from `sessionSnapshotRef`. Either can post a tree whose
+ * version of a file predates a manual edit that was already saved.
+ * Before this guard, the last POST won unconditionally, so a stale
+ * snapshot silently reverted a saved manual edit to its initial
+ * content (observed in the VS Code smoke test: a README edit
+ * confirmed in the server state, then reverted after a session
+ * started from the template).
+ *
+ * Rules (per file, by `rev` — missing rev counts as 0):
+ * - Both trees have the path: keep the higher rev; on a tie the
+ *   incoming version wins (same generation, at least as new).
+ * - Path only in `incoming`: keep it (new file).
+ * - Path only in `lastSaved`: drop it — the incoming tree is the
+ *   live state, so a missing path is a deletion, and resurrecting
+ *   it would make deletes never persist.
+ * Folders merge recursively; folder nodes themselves carry no
+ * content, so they are never "older".
+ */
+export function mergeFilesForSave(
+  incoming: FileNode[],
+  lastSaved: FileNode[]
+): FileNode[] {
+  if (lastSaved.length === 0) return incoming;
+  const savedByPath = flattenFiles(lastSaved);
+  if (savedByPath.size === 0) return incoming;
+
+  const mergeNodes = (nodes: FileNode[]): FileNode[] =>
+    nodes.map((n) => {
+      if (n.type === "file") {
+        const saved = savedByPath.get(n.path);
+        if (saved && (saved.rev ?? 0) > (n.rev ?? 0)) return saved;
+        return n;
+      }
+      return {
+        ...n,
+        children: n.children ? mergeNodes(n.children) : n.children,
+      };
+    });
+  return mergeNodes(incoming);
 }

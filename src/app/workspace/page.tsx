@@ -13,6 +13,7 @@ import {
   INITIAL_FILES,
   buildDemoPlan,
   findFileByPath,
+  mergeFilesForSave,
   upsertFileInTree,
 } from "@/lib/demoAgent";
 import { findLibrarySteps, isLastStepForRecipeId, listLibraryRecipes, pickNextLibraryTask } from "@/lib/libraryAgent";
@@ -47,8 +48,22 @@ import {
 } from "@/types/agent";
 import { TopBar } from "@/components/ide/TopBar";
 import { SessionConfigModal } from "@/components/ide/SessionConfigModal";
-import { FileExplorer } from "@/components/ide/FileExplorer";
-import { CodeEditorPanel, type TypingRunState } from "@/components/ide/CodeEditorPanel";
+import {
+  FileExplorer,
+  createFileNode,
+  createFolderNode,
+  insertNode,
+  renameNode,
+  removeNode,
+} from "@/components/ide/FileExplorer";
+import {
+  CodeEditorPanel,
+  loadEditorSettings,
+  saveEditorSettings,
+  type CursorInfo,
+  type EditorSettings,
+  type TypingRunState,
+} from "@/components/ide/CodeEditorPanel";
 import {
   HUMAN_TYPING_PRESETS,
   applyHumanTypingEvent,
@@ -84,11 +99,36 @@ import {
   type TypingResumeState,
 } from "@/lib/keepAlive";
 import { RightPanel } from "@/components/ide/RightPanel";
-import { TerminalPanel } from "@/components/ide/TerminalPanel";
+import { ActivityBar, type ActivityView } from "@/components/ide/ActivityBar";
+import {
+  EditorTabs,
+  loadPersistedTabs,
+  savePersistedTabs,
+} from "@/components/ide/EditorTabs";
+import { Breadcrumbs } from "@/components/ide/Breadcrumbs";
+import { SearchPanel, type SearchMatch } from "@/components/ide/SearchPanel";
+import {
+  SourceControlPanel,
+  computeChangesFromTrees,
+} from "@/components/ide/SourceControlPanel";
+import { ExtensionsPanel } from "@/components/ide/ExtensionsPanel";
+import {
+  BottomPanel,
+  BOTTOM_PANEL_HEIGHT_STORAGE_KEY,
+  clampBottomPanelHeight,
+  type BottomPanelTab,
+} from "@/components/ide/BottomPanel";
+import { MenuBar, type MenuActionId } from "@/components/ide/MenuBar";
+import { StatusBar } from "@/components/ide/StatusBar";
+import { SettingsPanel } from "@/components/ide/SettingsPanel";
+import { RunDebugPanel } from "@/components/ide/RunDebugPanel";
+import { disposeModel } from "@/lib/editorModels";
+import type { OpenTab } from "@/types/ide";
 import { FullScreenCodingMode } from "@/components/ide/FullScreenCodingMode";
 import { LiveProgressBar } from "@/components/ide/LiveProgressBar";
 import {
   CommandPalette,
+  type IdeCommandActionId,
   type PaletteCommand,
 } from "@/components/ide/CommandPalette";
 import { ShortcutsHelp } from "@/components/ide/ShortcutsHelp";
@@ -331,6 +371,53 @@ export default function CodeBonaIDEPage() {
     "src/components/App.tsx"
   );
   const [aiEditingPath, setAiEditingPath] = useState<string | null>(null);
+
+  // ---- VS Code IDE integration state (Agent 5) -------------------
+  // Open editor tabs. `selectedPath` stays the active-file source of
+  // truth; openTabs is kept in sync with it (see the sync effect
+  // below) so the typing engine, quick open and search can select
+  // files by setting selectedPath alone.
+  const [openTabs, setOpenTabs] = useState<OpenTab[]>([
+    { path: "src/components/App.tsx", language: "typescript" },
+  ]);
+  // Paths with unsaved MANUAL edits only — AI typing never marks a
+  // tab dirty (it autosaves continuously); cleared when a save
+  // succeeds (see the saveStatus effect below).
+  const [dirtyPaths, setDirtyPaths] = useState<string[]>([]);
+  // Sidebar view. 'run-debug' shows the Run & Debug panel (real
+  // run/check actions); 'settings' shows editor settings;
+  // 'accounts' is routed away (admin -> /admin, otherwise /login)
+  // and never shows a sidebar panel.
+  const [activeView, setActiveView] = useState<ActivityView>("explorer");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [bottomTab, setBottomTab] = useState<BottomPanelTab>("terminal");
+  const [outputLines, setOutputLines] = useState<TerminalLine[]>([]);
+  const [debugLines, setDebugLines] = useState<TerminalLine[]>([]);
+  // Problems: intentionally no state — no Monaco-markers source is
+  // wired, so BottomPanel gets [] and honestly shows "No problems
+  // detected" instead of a fabricated count.
+  const [commandBusy, setCommandBusy] = useState(false);
+  const commandBusyRef = useRef(false);
+  const [editorSettings, setEditorSettings] =
+    useState<EditorSettings>(() => loadEditorSettings());
+  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [baselineFiles, setBaselineFiles] = useState<FileNode[] | null>(
+    null
+  );
+  const [editorMounted, setEditorMounted] = useState(false);
+  // Ref mirrors for the once-registered global key handler and for
+  // tab-close handlers, which must read current values.
+  const openTabsRef = useRef<OpenTab[]>([
+    { path: "src/components/App.tsx", language: "typescript" },
+  ]);
+  const selectedPathRef = useRef(selectedPath);
+  const sidebarOpenRef = useRef(true);
+  useEffect(() => {
+    openTabsRef.current = openTabs;
+    selectedPathRef.current = selectedPath;
+    sidebarOpenRef.current = sidebarOpen;
+  });
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [currentTaskTitle, setCurrentTaskTitle] = useState<string | null>(null);
   // Mirror of `tasks` for the summary opener, which runs from
@@ -525,6 +612,11 @@ export default function CodeBonaIDEPage() {
   const saveDirtyRef = useRef(false);
   const saveInFlightRef = useRef(false);
   const saveQueuedRef = useRef(false);
+  // Files tree of the last successfully saved POST (or the state as
+  // loaded from the server). The save guard merges every outgoing
+  // save against it, so a stale snapshot can never overwrite a newer
+  // file version that is already on the server. See mergeFilesForSave.
+  const lastSavedFilesRef = useRef<FileNode[] | null>(null);
   const saveWorkspaceNow = useCallback(
     async (overrides?: {
       files?: FileNode[];
@@ -546,9 +638,19 @@ export default function CodeBonaIDEPage() {
         saveInFlightRef.current = true;
         setSaveStatus("saving");
         const snap = workspaceSnapshotRef.current;
+        // Save guard: never let a stale snapshot overwrite a newer
+        // file version already saved. The body may be built from a
+        // pre-render snapshot (flushSaveSoon fires in the same tick
+        // as the setFiles that triggered it) or from
+        // sessionSnapshotRef (file-completion trailing saves), so any
+        // file whose saved revision is higher wins the merge.
+        const filesToSave = mergeFilesForSave(
+          pending?.files ?? snap.files,
+          lastSavedFilesRef.current ?? []
+        );
         const body = {
           task: pending?.task ?? snap.task,
-          files: pending?.files ?? snap.files,
+          files: filesToSave,
           tasks: pending?.tasks ?? snap.tasks,
           activities: (pending?.activities ?? snap.activities).slice(0, 30),
           previewHtml: pending?.previewHtml ?? snap.previewHtml,
@@ -564,6 +666,7 @@ export default function CodeBonaIDEPage() {
             setLastSavedAt(Date.now());
             lastSaveAtRef.current = Date.now();
             saveDirtyRef.current = false;
+            lastSavedFilesRef.current = filesToSave;
           }
         } catch {
           // Keep the dirty flag so the interval below retries.
@@ -1108,6 +1211,163 @@ export default function CodeBonaIDEPage() {
     sessionSnapshotRef.current = { agentMode, config, cycleCount, files, tasks };
   }, [agentMode, config, cycleCount, files, tasks]);
 
+  // ---- VS Code IDE integration effects (Agent 5) -----------------
+  // These read/write only the new IDE state above. They never touch
+  // the typing loop's deps ([status, ...]) or sessionSnapshotRef's
+  // effect, so typing is never restarted by tab/sidebar state.
+  const tabsRestoredRef = useRef(false);
+  const baselineSetRef = useRef(false);
+
+  useEffect(() => {
+    // Restore persisted tabs once the workspace files are in (the
+    // server load replaces INITIAL_FILES), with a 1.5 s fallback so
+    // a workspace with no saved state still restores. Only paths
+    // are stored, never contents; missing paths drop silently.
+    if (tabsRestoredRef.current) return;
+    const restore = (tree: FileNode[]) => {
+      if (tabsRestoredRef.current) return;
+      tabsRestoredRef.current = true;
+      const persisted = loadPersistedTabs();
+      if (!persisted || persisted.openPaths.length === 0) return;
+      const valid = persisted.openPaths.filter((p) =>
+        findFileByPath(tree, p)
+      );
+      if (valid.length === 0) return;
+      setOpenTabs(
+        valid.map((p) => ({
+          path: p,
+          language: findFileByPath(tree, p)?.language ?? detectLanguage(p),
+        }))
+      );
+      if (persisted.activePath && valid.includes(persisted.activePath)) {
+        setSelectedPath(persisted.activePath);
+      } else {
+        setSelectedPath(valid[0]);
+      }
+      setRecentFiles(valid.slice(0, 5));
+    };
+    if (files !== INITIAL_FILES) {
+      // Deferred to a microtask so the effect only schedules the
+      // update instead of setting state synchronously during render.
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) restore(files);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    const t = window.setTimeout(
+      () => restore(sessionSnapshotRef.current.files),
+      1500
+    );
+    return () => window.clearTimeout(t);
+  }, [files]);
+
+  useEffect(() => {
+    if (!tabsRestoredRef.current) return;
+    savePersistedTabs(
+      openTabs.map((t) => t.path),
+      selectedPath || null
+    );
+  }, [openTabs, selectedPath]);
+
+  useEffect(() => {
+    // "Last loaded" snapshot for Source Control: the tree as loaded
+    // from the server (same timing as the tab restore above).
+    if (baselineSetRef.current) return;
+    if (files !== INITIAL_FILES) {
+      baselineSetRef.current = true;
+      // Deferred to a microtask (same pattern as the tab restore).
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) setBaselineFiles(files);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    const t = window.setTimeout(() => {
+      if (!baselineSetRef.current) {
+        baselineSetRef.current = true;
+        setBaselineFiles(sessionSnapshotRef.current.files);
+      }
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [files]);
+
+  useEffect(() => {
+    // Restore the bottom-panel height persisted by BottomPanel.
+    // Deferred to a microtask (same pattern as the tab restore).
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const raw = window.localStorage.getItem(
+          BOTTOM_PANEL_HEIGHT_STORAGE_KEY
+        );
+        if (raw) {
+          const n = Number(raw);
+          if (Number.isFinite(n)) {
+            setTerminalHeight(clampBottomPanelHeight(n));
+          }
+        }
+      } catch {
+        // Keep the default 140.
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    saveEditorSettings(editorSettings);
+  }, [editorSettings]);
+
+  useEffect(() => {
+    // A manual edit is "dirty" until the workspace save succeeds.
+    if (saveStatus !== "saved") return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setDirtyPaths([]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [saveStatus]);
+
+  useEffect(() => {
+    // Keep the tab strip in sync with the active file: the typing
+    // engine, quick open, search results and problems all select
+    // files by setting selectedPath, and every selected file must
+    // have a tab. AI typing never marks a tab dirty — only
+    // handleManualEdit does.
+    if (!selectedPath) return;
+    // Deferred to a microtask so the effect only schedules the
+    // update instead of setting state synchronously during render.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setOpenTabs((prev) =>
+        prev.some((t) => t.path === selectedPath)
+          ? prev
+          : [
+              ...prev,
+              {
+                path: selectedPath,
+                language:
+                  findFileByPath(files, selectedPath)?.language ??
+                  detectLanguage(selectedPath),
+              },
+            ]
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPath, files]);
+
   // Check server-side AI agent availability & auth session
   useEffect(() => {
     fetch("/api/auth/me")
@@ -1150,7 +1410,13 @@ export default function CodeBonaIDEPage() {
       .then((res) => res.json())
       .then((data) => {
         if (data.exists && data.state) {
-          if (Array.isArray(data.state.files)) setFiles(data.state.files);
+          if (Array.isArray(data.state.files)) {
+            setFiles(data.state.files);
+            // The loaded tree IS the last saved state: seed the save
+            // guard with it, so a stale snapshot can never overwrite
+            // a file version the server already holds.
+            lastSavedFilesRef.current = data.state.files;
+          }
           if (Array.isArray(data.state.tasks)) setTasks(data.state.tasks);
           if (Array.isArray(data.state.activities))
             setActivities(data.state.activities);
@@ -1213,6 +1479,566 @@ export default function CodeBonaIDEPage() {
       },
       ...prev.slice(0, 49),
     ]);
+  };
+
+  // ---- VS Code IDE integration helpers (Agent 5) ---------------
+  // All of these are plain functions recreated each render (like the
+  // other handlers in this file); the once-registered key handler
+  // below reaches them through refs / stable setState only, so the
+  // typing loop's effect deps are untouched.
+
+  const appendOutput = (
+    text: string,
+    type: TerminalLine["type"] = "stdout"
+  ) => {
+    setOutputLines((prev) => [
+      ...prev.slice(-150),
+      {
+        id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text,
+        type,
+        timestamp: nowTime(),
+      },
+    ]);
+  };
+
+  // Run one allow-listed workspace command via POST /api/agent/command
+  // and report its REAL result: stdout/stderr plus the exit code.
+  // The server returns HTTP 200 even on failure, so the exit code
+  // and stderr are read from the body, never from the status. Used
+  // by the Run menu / Run & Debug panel (echo on) and by the
+  // terminal input (echo off — TerminalPanel already echoes it).
+  const runAgentCommand = useCallback(
+    async (command: string, opts?: { echoCommand?: boolean }) => {
+      if (commandBusyRef.current) {
+        appendTerminal("A command is already running.", "info");
+        return;
+      }
+      commandBusyRef.current = true;
+      setCommandBusy(true);
+      if (opts?.echoCommand !== false) {
+        appendTerminal(`$ ${command}`, "command");
+      }
+      appendOutput(`$ ${command}`, "command");
+      try {
+        const res = await fetch("/api/agent/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) {
+          const msg =
+            typeof data.error === "string"
+              ? data.error
+              : `Command failed (${res.status})`;
+          appendTerminal(msg, "stderr");
+          appendOutput(msg, "stderr");
+        } else {
+          if (data.stdout) {
+            appendTerminal(data.stdout, "stdout");
+            appendOutput(data.stdout, "stdout");
+          }
+          if (data.stderr) {
+            appendTerminal(data.stderr, "stderr");
+            appendOutput(data.stderr, "stderr");
+          }
+          const code =
+            typeof data.exitCode === "number" ? data.exitCode : 0;
+          const done = `exit code ${code}`;
+          appendTerminal(
+            `$ ${command} — ${done}`,
+            code === 0 ? "success" : "stderr"
+          );
+          appendOutput(done, code === 0 ? "success" : "stderr");
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Command failed";
+        appendTerminal(msg, "stderr");
+        appendOutput(msg, "stderr");
+      } finally {
+        commandBusyRef.current = false;
+        setCommandBusy(false);
+      }
+    },
+    // appendTerminal / appendOutput only use functional setState.
+    []
+  );
+
+  // Terminal input: the command already passed TerminalPanel's
+  // stricter client-side validation (allow-list + no shell
+  // metacharacters / `..`); the server re-validates. Never echo
+  // here — TerminalPanel already echoed the command.
+  const handleTerminalCommand = (command: string) => {
+    void runAgentCommand(command, { echoCommand: false });
+  };
+
+  const openFileInTab = (path: string) => {
+    if (!path) return;
+    setOpenTabs((prev) =>
+      prev.some((t) => t.path === path)
+        ? prev
+        : [...prev, { path, language: detectLanguage(path) }]
+    );
+    setSelectedPath(path);
+    setMobileTab("editor");
+    setRecentFiles((prev) =>
+      [path, ...prev.filter((p) => p !== path)].slice(0, 5)
+    );
+  };
+
+  const revealLine = useCallback((path: string, line: number) => {
+    openFileInTab(path);
+    // Let the tab switch + model swap commit before moving the caret.
+    window.setTimeout(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const pos = { lineNumber: Math.max(1, line), column: 1 };
+      editor.setPosition?.(pos);
+      editor.revealPositionInCenterIfOutsideViewport?.(pos);
+      editor.focus?.();
+    }, 60);
+    // openFileInTab only uses stable setState.
+  }, []);
+
+  const closeTab = (path: string) => {
+    const tabs = openTabsRef.current;
+    const remaining = tabs.filter((t) => t.path !== path);
+    if (selectedPathRef.current === path) {
+      const idx = tabs.findIndex((t) => t.path === path);
+      const next =
+        remaining[Math.min(Math.max(idx, 0), remaining.length - 1)];
+      setSelectedPath(next?.path ?? "");
+    }
+    setOpenTabs(remaining);
+    // Dispose only after the active tab has moved away: the state
+    // updates above re-render first, then the model is dropped.
+    // (disposeModel's contract: never dispose the displayed model.)
+    window.setTimeout(() => {
+      disposeModel(path);
+    }, 50);
+  };
+
+  const closeOtherTabs = (path: string) => {
+    const tabs = openTabsRef.current;
+    setSelectedPath(path);
+    setOpenTabs(
+      tabs.some((t) => t.path === path)
+        ? tabs.filter((t) => t.path === path)
+        : [{ path, language: detectLanguage(path) }]
+    );
+    tabs
+      .filter((t) => t.path !== path)
+      .forEach((t) => {
+        window.setTimeout(() => {
+          disposeModel(t.path);
+        }, 50);
+      });
+  };
+
+  const closeAllTabs = () => {
+    const tabs = openTabsRef.current;
+    setOpenTabs([]);
+    setSelectedPath("");
+    tabs.forEach((t) => {
+      window.setTimeout(() => {
+        disposeModel(t.path);
+      }, 50);
+    });
+  };
+
+  const reorderTabs = (from: number, to: number) => {
+    setOpenTabs((prev) => {
+      if (from < 0 || from >= prev.length || to < 0 || to >= prev.length)
+        return prev;
+      const next = [...prev];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+  };
+
+  // Manual edit from the editor (CodeEditorPanel's onChange guard
+  // guarantees this is a real keystroke, never an AI sync echo).
+  // AI typing must NEVER set dirty — only this path does. Saves go
+  // through the existing save flow (flushSaveSoon -> saveWorkspaceNow);
+  // no second save path is added.
+  const handleManualEdit = (path: string, newContent: string) => {
+    setFiles((prev) =>
+      upsertFileInTree(
+        prev,
+        path,
+        newContent,
+        findFileByPath(prev, path)?.language ?? detectLanguage(path)
+      )
+    );
+    setDirtyPaths((prev) =>
+      prev.includes(path) ? prev : [...prev, path]
+    );
+    flushSaveSoon();
+  };
+
+  const handleCreateFile = (parentPath: string, name: string) => {
+    const node = createFileNode(parentPath, name);
+    setFiles((prev) => insertNode(prev, parentPath, node));
+    openFileInTab(node.path);
+    appendActivity(`Created ${node.path}`, "create");
+    flushSaveSoon();
+  };
+
+  const handleCreateFolder = (parentPath: string, name: string) => {
+    const node = createFolderNode(parentPath, name);
+    setFiles((prev) => insertNode(prev, parentPath, node));
+    appendActivity(`Created folder ${node.path}`, "create");
+    flushSaveSoon();
+  };
+
+  const handleRename = (oldPath: string, newPath: string) => {
+    const prefix = `${oldPath}/`;
+    const rewrite = (p: string) =>
+      p === oldPath || p.startsWith(prefix)
+        ? newPath + p.slice(oldPath.length)
+        : p;
+    setFiles((prev) => renameNode(prev, oldPath, newPath));
+    setOpenTabs((prev) =>
+      prev.map((t) => ({ ...t, path: rewrite(t.path) }))
+    );
+    if (
+      selectedPath === oldPath ||
+      selectedPath.startsWith(prefix)
+    ) {
+      setSelectedPath(rewrite(selectedPath));
+    }
+    if (aiEditingPath === oldPath || aiEditingPath?.startsWith(prefix)) {
+      setAiEditingPath(rewrite(aiEditingPath));
+    }
+    setDirtyPaths((prev) => prev.map(rewrite));
+    appendActivity(`Renamed ${oldPath} to ${newPath}`, "edit");
+    flushSaveSoon();
+  };
+
+  const handleDelete = (path: string, isFolder: boolean) => {
+    void isFolder;
+    const prefix = `${path}/`;
+    const wasActive =
+      selectedPathRef.current === path ||
+      selectedPathRef.current.startsWith(prefix);
+    const remaining = openTabsRef.current.filter(
+      (t) => t.path !== path && !t.path.startsWith(prefix)
+    );
+    const removed = openTabsRef.current.filter(
+      (t) => t.path === path || t.path.startsWith(prefix)
+    );
+    setFiles((prev) => removeNode(prev, path));
+    setOpenTabs(remaining);
+    if (wasActive) setSelectedPath(remaining[0]?.path ?? "");
+    if (aiEditingPath === path || aiEditingPath?.startsWith(prefix)) {
+      setAiEditingPath(null);
+    }
+    setDirtyPaths((prev) =>
+      prev.filter((p) => p !== path && !p.startsWith(prefix))
+    );
+    removed.forEach((t) => {
+      window.setTimeout(() => {
+        disposeModel(t.path);
+      }, 50);
+    });
+    appendActivity(`Deleted ${path}`, "system");
+    flushSaveSoon();
+  };
+
+  // Search replace: apply to the file text via upsertFileInTree (the
+  // single source of truth) and save through the existing flow.
+  // Matches are applied bottom-up per file so earlier offsets stay
+  // valid. SearchMatch.matchStart is a 0-based offset in the line.
+  const handleReplaceOne = (match: SearchMatch, replacement: string) => {
+    const file = findFileByPath(files, match.path);
+    if (!file || typeof file.content !== "string") return;
+    const lines = file.content.split("\n");
+    const lineIdx = match.line - 1;
+    const lineText = lines[lineIdx] ?? "";
+    const start = match.matchStart ?? match.column - 1;
+    const len = match.matchLength ?? match.matchText?.length ?? 0;
+    lines[lineIdx] =
+      lineText.slice(0, start) +
+      replacement +
+      lineText.slice(start + len);
+    setFiles((prev) =>
+      upsertFileInTree(
+        prev,
+        match.path,
+        lines.join("\n"),
+        file.language ?? "typescript"
+      )
+    );
+    setDirtyPaths((prev) =>
+      prev.includes(match.path) ? prev : [...prev, match.path]
+    );
+    flushSaveSoon();
+  };
+
+  const handleReplaceAll = (
+    matches: SearchMatch[],
+    replacement: string
+  ) => {
+    const byPath = new Map<string, SearchMatch[]>();
+    for (const m of matches) {
+      const list = byPath.get(m.path) ?? [];
+      list.push(m);
+      byPath.set(m.path, list);
+    }
+    let nextFiles = files;
+    byPath.forEach((list, path) => {
+      const file = findFileByPath(nextFiles, path);
+      if (!file || typeof file.content !== "string") return;
+      const lines = file.content.split("\n");
+      const sorted = [...list].sort(
+        (a, b) =>
+          b.line - a.line ||
+          (b.matchStart ?? b.column - 1) - (a.matchStart ?? a.column - 1)
+      );
+      for (const m of sorted) {
+        const li = m.line - 1;
+        const lt = lines[li] ?? "";
+        const start = m.matchStart ?? m.column - 1;
+        const len = m.matchLength ?? m.matchText?.length ?? 0;
+        lines[li] =
+          lt.slice(0, start) + replacement + lt.slice(start + len);
+      }
+      nextFiles = upsertFileInTree(
+        nextFiles,
+        path,
+        lines.join("\n"),
+        file.language ?? "typescript"
+      );
+    });
+    setFiles(nextFiles);
+    setDirtyPaths((prev) => [
+      ...new Set([...prev, ...byPath.keys()]),
+    ]);
+    flushSaveSoon();
+  };
+
+  const goToLinePrompt = () => {
+    const raw = window.prompt("Go to line:", "1");
+    if (raw === null) return;
+    const line = Math.floor(Number(raw));
+    if (Number.isFinite(line) && line >= 1) {
+      revealLine(selectedPathRef.current, line);
+    }
+  };
+
+  const cycleTabs = () => {
+    const tabs = openTabsRef.current;
+    if (tabs.length < 2) return;
+    const idx = tabs.findIndex((t) => t.path === selectedPathRef.current);
+    const next = tabs[(idx + 1) % tabs.length];
+    if (next) openFileInTab(next.path);
+  };
+
+  const nextUntitledName = (
+    base: string,
+    ext: string,
+    kind: "file" | "folder"
+  ) => {
+    let n = 0;
+    let name = kind === "file" ? `${base}${ext}` : base;
+    while (findFileByPath(files, name)) {
+      n += 1;
+      name = kind === "file" ? `${base}-${n}${ext}` : `${base}-${n}`;
+    }
+    return name;
+  };
+
+  const showSidebarView = (view: ActivityView) => {
+    setActiveView(view);
+    setShowPanels(true);
+    setSidebarOpen(true);
+  };
+
+  const handleMenuAction = (actionId: MenuActionId) => {
+    const editor = editorRef.current;
+    const trigger = (handlerId: string) =>
+      editor?.trigger?.("codebona", handlerId);
+    switch (actionId) {
+      case "file.new-file":
+        handleCreateFile("", nextUntitledName("untitled", ".ts", "file"));
+        showSidebarView("explorer");
+        return;
+      case "file.new-folder":
+        handleCreateFolder("", nextUntitledName("new-folder", "", "folder"));
+        showSidebarView("explorer");
+        return;
+      case "file.open-file":
+        setFileSearchOpen(true);
+        return;
+      case "file.save":
+      case "file.save-all":
+        flushSaveSoon();
+        return;
+      case "file.close-tab":
+        if (selectedPathRef.current) closeTab(selectedPathRef.current);
+        return;
+      case "edit.undo":
+        trigger("undo");
+        return;
+      case "edit.redo":
+        trigger("redo");
+        return;
+      case "edit.find":
+        trigger("actions.find");
+        return;
+      case "edit.replace":
+        trigger("editor.action.startFindReplaceAction");
+        return;
+      case "edit.select-all":
+        trigger("editor.action.selectAll");
+        return;
+      case "view.explorer":
+        showSidebarView("explorer");
+        return;
+      case "view.search":
+        showSidebarView("search");
+        return;
+      case "view.terminal":
+        setBottomTab("terminal");
+        setShowTerminal((v) => !v);
+        return;
+      case "view.problems":
+        setShowTerminal(true);
+        setBottomTab("problems");
+        return;
+      case "view.toggle-sidebar": {
+        const next = !sidebarOpenRef.current;
+        setSidebarOpen(next);
+        if (next) setShowPanels(true);
+        return;
+      }
+      case "view.toggle-fullscreen":
+        if (document.fullscreenElement) {
+          void document.exitFullscreen();
+        } else {
+          void document.documentElement
+            .requestFullscreen()
+            .catch(() => {});
+        }
+        return;
+      case "go.go-to-line":
+        goToLinePrompt();
+        return;
+      case "go.quick-open":
+        setFileSearchOpen(true);
+        return;
+      case "go.switch-editor":
+        cycleTabs();
+        return;
+      case "run.run-tests":
+        void runAgentCommand("npm test");
+        return;
+      case "run.build-project":
+        void runAgentCommand("npm run build");
+        return;
+      case "run.type-check":
+        void runAgentCommand("npx tsc --noEmit");
+        return;
+      case "terminal.new-terminal":
+        setTerminalLines([
+          {
+            id: `init-${Date.now()}-1`,
+            text: "CodeBona AI Workspace initialized.",
+            type: "info",
+            timestamp: "--:--:--",
+          },
+          {
+            id: `init-${Date.now()}-2`,
+            text: 'Click "Start Coding" to configure your task and session timer.',
+            type: "stdout",
+            timestamp: "--:--:--",
+          },
+        ]);
+        return;
+      case "terminal.toggle-terminal":
+        setShowTerminal((v) => !v);
+        return;
+      case "terminal.clear-terminal":
+        setTerminalLines([]);
+        return;
+      case "help.keyboard-shortcuts":
+        setHelpOpen(true);
+        return;
+      default:
+        // Disabled in the menu (selection actions, appearance,
+        // documentation, about) — no handler, never a dead click.
+        return;
+    }
+  };
+
+  const handleIdeCommand = (actionId: IdeCommandActionId) => {
+    switch (actionId) {
+      case "ide.toggle-sidebar":
+        handleMenuAction("view.toggle-sidebar");
+        return;
+      case "ide.toggle-terminal":
+        handleMenuAction("view.terminal");
+        return;
+      case "ide.open-explorer":
+        handleMenuAction("view.explorer");
+        return;
+      case "ide.open-search":
+        handleMenuAction("view.search");
+        return;
+      case "ide.open-problems":
+        handleMenuAction("view.problems");
+        return;
+      case "ide.save":
+        handleMenuAction("file.save");
+        return;
+      case "ide.save-all":
+        handleMenuAction("file.save-all");
+        return;
+      case "ide.go-to-line":
+        handleMenuAction("go.go-to-line");
+        return;
+      case "ide.run-tests":
+        handleMenuAction("run.run-tests");
+        return;
+      case "ide.build-project":
+        handleMenuAction("run.build-project");
+        return;
+      case "ide.type-check":
+        handleMenuAction("run.type-check");
+        return;
+    }
+  };
+
+  // ActivityBar routing. 'accounts' has no sidebar panel: admins go
+  // to /admin, everyone else to /login (the account route). 'run-debug'
+  // opens the Run & Debug panel AND the bottom panel (terminal tab) —
+  // there is no debugger backend, so the panel is the checks panel.
+  const handleActivitySelect = (view: ActivityView) => {
+    if (view === "accounts") {
+      if (userRole === "admin") router.push("/admin");
+      else router.push("/login");
+      return;
+    }
+    if (view === "run-debug") {
+      showSidebarView("run-debug");
+      setShowTerminal(true);
+      setBottomTab("terminal");
+      return;
+    }
+    showSidebarView(view);
+  };
+
+  const handleClearBottomTab = (tab: BottomPanelTab) => {
+    if (tab === "terminal") setTerminalLines([]);
+    else if (tab === "output") setOutputLines([]);
+    else if (tab === "debug") setDebugLines([]);
+  };
+
+  const handleRefreshSourceControl = () => {
+    // Re-baseline "changed since last loaded" on the current tree.
+    setBaselineFiles(files);
   };
 
   const handleStartSession = async (nextConfig: SessionConfig) => {
@@ -1292,8 +2118,19 @@ export default function CodeBonaIDEPage() {
     typingPausedRef.current = false;
     setTypingRunState("idle");
 
-    setFiles(INITIAL_FILES);
-    setSelectedPath("src/components/App.tsx");
+    // Starting a session must NOT wipe the user's files. It used to
+    // reset the whole tree to INITIAL_FILES here, which discarded any
+    // manual edit (and anything the user had created) and then let
+    // the autosave persist that reset — a saved edit reverted to its
+    // initial content. The typing engine overwrites the files it
+    // types into via upsertFileInTree anyway (creating them when
+    // missing), so the template reset bought nothing; the live tree
+    // is kept as-is. Only the session focus moves to App.tsx, and
+    // only when that file actually exists in the current tree.
+    if (findFileByPath(workspaceSnapshotRef.current.files, "src/components/App.tsx")) {
+      setSelectedPath("src/components/App.tsx");
+      setOpenTabs([{ path: "src/components/App.tsx", language: "typescript" }]);
+    }
     setAiEditingPath(null);
     setTasks(newPlan.tasks);
     setCurrentTaskTitle(newPlan.steps[0]?.taskTitle ?? null);
@@ -1547,6 +2384,7 @@ export default function CodeBonaIDEPage() {
       upsertFileInTree(prev, step.filePath, resumeFrom, step.language)
     );
     setSelectedPath(step.filePath);
+    setOpenTabs([{ path: step.filePath, language: step.language }]);
     setAiEditingPath(step.filePath);
     setTasks(planRef.current.tasks);
     setCurrentTaskTitle(`${step.title} (${step.filePath})`);
@@ -1676,7 +2514,7 @@ export default function CodeBonaIDEPage() {
   const handleUploadFile = (fileName: string, content: string) => {
     const filePath = `uploads/${fileName}`;
     const language = detectLanguage(fileName);
-    setSelectedPath(filePath);
+    openFileInTab(filePath);
     setFiles((prev) => upsertFileInTree(prev, filePath, "", language));
     setUploadJob({ filePath, language, content });
     appendTerminal(`$ codebona retype "${filePath}" (${content.length} chars)`, "command");
@@ -2394,6 +3232,13 @@ export default function CodeBonaIDEPage() {
     humanModeEnabled,
   ]);
 
+  // Files changed since the workspace was loaded (Source Control
+  // panel + its badge source). A session diff, not git status.
+  const sourceControlChanges = useMemo(() => {
+    if (!baselineFiles) return [];
+    return computeChangesFromTrees(baselineFiles, files);
+  }, [baselineFiles, files]);
+
   // Flat file list for the quick switcher (Ctrl/Cmd+P).
   const searchableFiles: SearchableFile[] = useMemo(() => {
     const out: SearchableFile[] = [];
@@ -2409,10 +3254,17 @@ export default function CodeBonaIDEPage() {
     return out;
   }, [files]);
 
-  // Global productivity shortcuts. They never fire while the user
-  // is typing in an input, textarea, or the Monaco editor itself
-  // (Ctrl+K is a Monaco chord prefix there), so the editor keeps
-  // its own keys.
+  // Global productivity shortcuts. Registered in the CAPTURE phase
+  // on window, so they run before Monaco's own keybinding handler:
+  // Monaco swallows Ctrl+K as a chord prefix and the old bubble-phase
+  // listener never saw it while the editor was focused, and the old
+  // "bail out inside the editor" guard made Ctrl+P / Ctrl+Shift+F /
+  // Ctrl+F and friends dead keys exactly where an IDE user presses
+  // them. These shortcuts never type characters, so they fire from
+  // the editor too. The guard survives only where it must: undo/redo
+  // (Monaco owns its own undo stack — hijacking Ctrl+Z inside the
+  // editor would double-undo) and "?" (typing a question mark in an
+  // input must not open help).
   useEffect(() => {
     const isEditableTarget = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -2423,16 +3275,109 @@ export default function CodeBonaIDEPage() {
     };
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "k") {
-        if (isEditableTarget(e)) return;
+      // Save is non-destructive, so it fires even inside the editor
+      // or an input (and prevents the browser's save dialog).
+      // Ctrl+Shift+S is the same single workspace save (save-all).
+      if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
+        flushSaveSoon();
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setPaletteOpen(true);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        // Stop the event here: Monaco treats Ctrl+K as a chord
+        // prefix and would sit waiting for a second key, swallowing
+        // the next keystroke typed back in the editor.
+        e.stopPropagation();
         setPaletteOpen((v) => !v);
         return;
       }
       if (mod && e.key.toLowerCase() === "p") {
-        if (isEditableTarget(e)) return;
         e.preventDefault();
         setFileSearchOpen(true);
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        showSidebarView("search");
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        showSidebarView("explorer");
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        const next = !sidebarOpenRef.current;
+        setSidebarOpen(next);
+        if (next) setShowPanels(true);
+        return;
+      }
+      if (mod && e.key === "`") {
+        e.preventDefault();
+        setBottomTab("terminal");
+        setShowTerminal((v) => !v);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        editorRef.current?.trigger?.("codebona", "actions.find");
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        editorRef.current?.trigger?.(
+          "codebona",
+          "editor.action.startFindReplaceAction"
+        );
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        goToLinePrompt();
+        return;
+      }
+      // Undo/redo only when NOT in the editor: inside Monaco the
+      // editor handles its own keys (the isEditableTarget guard
+      // covers .monaco-editor).
+      if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (isEditableTarget(e)) return;
+        e.preventDefault();
+        editorRef.current?.trigger?.("codebona", "undo");
+        return;
+      }
+      if (
+        (mod && e.key.toLowerCase() === "y") ||
+        (mod && e.shiftKey && e.key.toLowerCase() === "z")
+      ) {
+        if (isEditableTarget(e)) return;
+        e.preventDefault();
+        editorRef.current?.trigger?.("codebona", "redo");
+        return;
+      }
+      if (mod && e.key === "/") {
+        e.preventDefault();
+        editorRef.current?.trigger?.(
+          "codebona",
+          "editor.action.commentLine"
+        );
+        return;
+      }
+      if (e.key === "F11") {
+        e.preventDefault();
+        if (document.fullscreenElement) {
+          void document.exitFullscreen();
+        } else {
+          void document.documentElement
+            .requestFullscreen()
+            .catch(() => {});
+        }
         return;
       }
       if (e.key === "?" && !mod && !e.altKey) {
@@ -2446,8 +3391,11 @@ export default function CodeBonaIDEPage() {
         setHelpOpen(false);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+    // Handlers above are reached through refs / stable setState, so
+    // this listener is registered once and never restarts typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Command palette actions, built from the live session state.
@@ -2550,12 +3498,6 @@ export default function CodeBonaIDEPage() {
       },
     });
     cmds.push({
-      id: "toggle-terminal",
-      label: `${showTerminal ? "Hide" : "Show"} terminal`,
-      group: "View",
-      run: () => setShowTerminal((v) => !v),
-    });
-    cmds.push({
       id: "toggle-panels",
       label: `${showPanels ? "Hide" : "Show"} side panels`,
       group: "View",
@@ -2583,6 +3525,32 @@ export default function CodeBonaIDEPage() {
     });
     return cmds;
   })();
+
+  // Menu actions with no real handler render visibly disabled
+  // instead of looking clickable and doing nothing. Selection
+  // actions: no multi-cursor/selection API is wired in Phase 1.
+  // Appearance / Documentation / About: no real destination exists
+  // (no docs page or about modal is invented). Edit actions are
+  // disabled until the editor has mounted.
+  const menuDisabledActions: MenuActionId[] = [
+    "selection.select-line",
+    "selection.expand-selection",
+    "selection.shrink-selection",
+    "selection.add-cursor-below",
+    "selection.add-cursor-above",
+    "view.appearance",
+    "help.documentation",
+    "help.about",
+    ...(!editorMounted
+      ? ([
+          "edit.undo",
+          "edit.redo",
+          "edit.find",
+          "edit.replace",
+          "edit.select-all",
+        ] as MenuActionId[])
+      : []),
+  ];
 
   // Code-only mode is active while a session is coding and the
   // fullscreen code view is open: the normal workspace chrome
@@ -2630,6 +3598,14 @@ export default function CodeBonaIDEPage() {
         lastHeartbeatAt={lastHeartbeatAt}
         keepAliveNowMs={keepAliveNowMs}
       />
+
+      {/* VS Code-style menu bar (below TopBar, normal workspace
+          only, desktop only — mobile keeps its tab switcher). Every
+          action is wired in handleMenuAction or listed in
+          menuDisabledActions above; nothing here is a dead click. */}
+      <div className="hidden lg:block shrink-0">
+        <MenuBar onAction={handleMenuAction} disabledActions={menuDisabledActions} />
+      </div>
 
       {/* Live progress — normal workspace only, never in code-only
           mode (this whole fragment is not rendered there): current
@@ -2743,30 +3719,121 @@ export default function CodeBonaIDEPage() {
         })}
       </div>
 
-      {/* Main IDE Workspace */}
+      {/* Main IDE Workspace — desktop grid columns come from the
+          plain-CSS .ide-main-grid classes in globals.css (see the
+          comment there): the Tailwind arbitrary values used here
+          before were silently missing from the production CSS, which
+          stacked the three columns as rows and collapsed the editor
+          to ~0px tall. */}
       <main
         className={`flex-1 min-h-0 flex flex-col ${
           !showPanels || isEditorFocused
-            ? "lg:grid lg:grid-cols-1"
-            : "lg:grid lg:grid-cols-[240px_1fr_360px]"
+            ? "ide-main-grid--panels-hidden"
+            : sidebarOpen
+              ? "ide-main-grid"
+              : "ide-main-grid--no-sidebar"
         }`}
       >
-        {/* Left: File Explorer */}
+        {/* Left: ActivityBar (48px) + sidebar panel (explorer /
+            search / source control / run & debug / extensions /
+            settings). Normal workspace only; hidden when panels are
+            off or the editor is focused, exactly like the old
+            explorer column. On mobile the panel shows under the
+            "Files" tab. */}
         {showPanels && !isEditorFocused && (
           <div
             className={`${
-              mobileTab === "explorer" ? "flex-1 min-h-0" : "hidden"
-            } lg:block lg:min-h-0`}
+              mobileTab === "explorer" ? "flex min-h-0 flex-1" : "hidden"
+            } lg:flex lg:min-h-0`}
           >
-            <FileExplorer
-              files={files}
-              selectedPath={selectedPath}
-              aiEditingPath={aiEditingPath}
-              onSelectFile={(path) => {
-                setSelectedPath(path);
-                setMobileTab("editor");
+            <ActivityBar
+              activeView={activeView}
+              onSelect={handleActivitySelect}
+              isSessionActive={sessionActive}
+              onOpenAccounts={() => {
+                if (userRole === "admin") router.push("/admin");
+                else router.push("/login");
+              }}
+              onOpenSettings={() => showSidebarView("settings")}
+              onOpenRunDebug={() => {
+                setShowTerminal(true);
+                setBottomTab("terminal");
               }}
             />
+            {sidebarOpen && (
+              <div className="min-w-0 flex-1 lg:w-[240px] lg:flex-none">
+                {activeView === "explorer" && (
+                  <FileExplorer
+                    files={files}
+                    selectedPath={selectedPath}
+                    aiEditingPath={aiEditingPath}
+                    onSelectFile={(path) => {
+                      openFileInTab(path);
+                      setMobileTab("editor");
+                    }}
+                    onOpenFile={(path) => {
+                      openFileInTab(path);
+                      setMobileTab("editor");
+                    }}
+                    dirtyPaths={dirtyPaths}
+                    onCreateFile={handleCreateFile}
+                    onCreateFolder={handleCreateFolder}
+                    onRename={handleRename}
+                    onDelete={handleDelete}
+                  />
+                )}
+                {activeView === "search" && (
+                  <SearchPanel
+                    files={files}
+                    onOpenResult={(path, line) => revealLine(path, line)}
+                    onReplace={handleReplaceOne}
+                    onReplaceAll={handleReplaceAll}
+                  />
+                )}
+                {activeView === "source-control" && (
+                  <SourceControlPanel
+                    changes={sourceControlChanges}
+                    files={files}
+                    previousFiles={baselineFiles ?? files}
+                    onOpenFile={(path) => openFileInTab(path)}
+                    onRefresh={handleRefreshSourceControl}
+                    gitAvailable={false}
+                  />
+                )}
+                {activeView === "run-debug" && (
+                  <RunDebugPanel
+                    onRunTests={() => void runAgentCommand("npm test")}
+                    onBuildProject={() =>
+                      void runAgentCommand("npm run build")
+                    }
+                    onTypeCheck={() =>
+                      void runAgentCommand("npx tsc --noEmit")
+                    }
+                    commandBusy={commandBusy}
+                    outputLines={outputLines}
+                    isSessionActive={sessionActive}
+                  />
+                )}
+                {activeView === "extensions" && (
+                  <ExtensionsPanel
+                    vscodeBridgeStatus={
+                      bridgeConnected ? "connected" : "disconnected"
+                    }
+                    isDesktop={inTauri}
+                    localFolderName={localFolderName}
+                    onToggleBridge={handleToggleBridge}
+                    onOpenShortcuts={() => setHelpOpen(true)}
+                    onConnectLocalFolder={handleConnectLocalFolder}
+                  />
+                )}
+                {activeView === "settings" && (
+                  <SettingsPanel
+                    settings={editorSettings}
+                    onChange={setEditorSettings}
+                  />
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2781,6 +3848,42 @@ export default function CodeBonaIDEPage() {
               : "hidden"
           } lg:flex lg:flex-col lg:min-h-0`}
         >
+          {/* Editor tabs + breadcrumbs, above the editor. */}
+          <div className="shrink-0">
+            <EditorTabs
+              openTabs={openTabs}
+              activePath={selectedPath}
+              dirtyPaths={dirtyPaths}
+              onSelect={(path) => openFileInTab(path)}
+              onClose={closeTab}
+              onCloseOthers={closeOtherTabs}
+              onCloseAll={closeAllTabs}
+              onReorder={reorderTabs}
+              aiEditingPath={aiEditingPath}
+              typingDisplay={typingDisplay}
+            />
+          </div>
+          <div className="hidden shrink-0 lg:block">
+            <Breadcrumbs
+              path={selectedPath}
+              language={activeFile?.language ?? "typescript"}
+              onNavigate={(dirPath) => {
+                const first = searchableFiles.find((f) =>
+                  f.path.startsWith(`${dirPath}/`)
+                );
+                if (first) openFileInTab(first.path);
+                showSidebarView("explorer");
+              }}
+              onSelectFile={(path) => openFileInTab(path)}
+              onGoToLine={(line) => revealLine(selectedPath, line)}
+              onGoToDefinition={() => {
+                editorRef.current?.trigger?.(
+                  "codebona",
+                  "editor.action.revealDefinition"
+                );
+              }}
+            />
+          </div>
           <div
             className={`${
               showPanels && !isEditorFocused && mobileTab === "terminal"
@@ -2815,7 +3918,22 @@ export default function CodeBonaIDEPage() {
               }
               codeOnlyActive={codeOnlyActive}
               onEnterCodeOnly={() => setIsCodingModeOpen(true)}
+              // Residual risk (Agent 1): the keyboard driver can leak
+              // one char into another tab if the user switches tabs
+              // mid-tick. aiWritingPath keeps the editor read-only
+              // for every file except the one being typed, and while
+              // a run is active on any file the other tabs stay
+              // read-only via the same prop; a mid-tick switch can
+              // still land one driver keystroke in the newly shown
+              // tab. Manual edits go through onManualEdit only.
+              aiWritingPath={aiEditingPath}
+              onManualEdit={handleManualEdit}
+              onCursorChange={(info: CursorInfo) => {
+                setCursorPos({ line: info.line, column: info.column });
+              }}
+              settings={editorSettings}
               onEditorMount={(editor) => {
+                setEditorMounted(true);
                 editorRef.current = editor;
                 keyboardDriverInstanceRef.current = createKeyboardDriver(
                   keyboardDriverRef.current,
@@ -2828,38 +3946,30 @@ export default function CodeBonaIDEPage() {
             />
           </div>
           {showTerminal && !isEditorFocused && (
-            <>
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                title="Drag to resize terminal"
-                onMouseDown={(e) => {
-                  const startY = e.clientY;
-                  const startHeight = terminalHeight;
-                  const onMove = (ev: MouseEvent) => {
-                    const delta = startY - ev.clientY;
-                    setTerminalHeight(
-                      Math.min(420, Math.max(80, startHeight + delta))
-                    );
-                  };
-                  const onUp = () => {
-                    window.removeEventListener("mousemove", onMove);
-                    window.removeEventListener("mouseup", onUp);
-                  };
-                  window.addEventListener("mousemove", onMove);
-                  window.addEventListener("mouseup", onUp);
-                }}
-                className="hidden lg:block h-1 bg-zinc-900 hover:bg-cyan-500/50 cursor-row-resize transition-colors"
+            <div
+              className={`${
+                mobileTab === "terminal" ? "block min-h-0" : "hidden lg:block"
+              } shrink-0`}
+            >
+              <BottomPanel
+                activeTab={bottomTab}
+                onTabChange={setBottomTab}
+                height={terminalHeight}
+                onHeightChange={setTerminalHeight}
+                onClose={() => setShowTerminal(false)}
+                terminalLines={terminalLines}
+                onCommand={handleTerminalCommand}
+                commandBusy={commandBusy}
+                // No Monaco-markers source is wired (editorRef is a
+                // MonacoLikeEditor without getModelMarkers), so the
+                // Problems tab honestly shows "No problems detected".
+                problems={[]}
+                onOpenProblem={(path, line) => revealLine(path, line)}
+                outputLines={outputLines}
+                debugLines={debugLines}
+                onClearTab={handleClearBottomTab}
               />
-              <div
-                style={{ height: `${terminalHeight}px` }}
-                className={`${
-                  mobileTab === "terminal" ? "flex-1 min-h-0" : "hidden lg:block"
-                } shrink-0`}
-              >
-                <TerminalPanel lines={terminalLines} />
-              </div>
-            </>
+            </div>
           )}
         </div>
 
@@ -2888,6 +3998,39 @@ export default function CodeBonaIDEPage() {
         )}
       </main>
 
+      {/* Status bar — very bottom of the normal workspace, inside
+          the code-only gate. No problems count: no real
+          Monaco-markers source is wired, so that segment stays
+          hidden rather than showing a fabricated 0. Encoding /
+          line ending are the chosen defaults (UTF-8 / LF), not
+          per-file detection. */}
+      <StatusBar
+        filePath={selectedPath || undefined}
+        language={activeFile?.language ?? "typescript"}
+        line={cursorPos.line}
+        column={cursorPos.column}
+        tabSize={editorSettings.tabSize}
+        encoding="UTF-8"
+        lineEnding="LF"
+        editorStatus={
+          typingRunState === "typing"
+            ? "typing"
+            : typingRunState === "paused"
+              ? "paused"
+              : status === "idle"
+                ? "idle"
+                : "ready"
+        }
+        saveStatus={saveStatus}
+        lastSavedAt={lastSavedAt}
+        vscodeBridgeStatus={bridgeConnected ? "connected" : "off"}
+        typingDisplay={typingDisplay}
+        onClickLanguage={() => showSidebarView("settings")}
+        onClickLineColumn={goToLinePrompt}
+        onClickBridge={handleToggleBridge}
+        onClickSaveStatus={() => flushSaveSoon()}
+      />
+
       {/* Productivity overlays — normal workspace only, never in
           code-only mode (this fragment is not rendered there). */}
       <CommandPalette
@@ -2895,14 +4038,16 @@ export default function CodeBonaIDEPage() {
         open={paletteOpen}
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
+        onAction={handleIdeCommand}
       />
       <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       <FileSearch
         key={fileSearchOpen ? "search-open" : "search-closed"}
         open={fileSearchOpen}
         files={searchableFiles}
+        recentFiles={recentFiles}
         onSelect={(path) => {
-          setSelectedPath(path);
+          openFileInTab(path);
           setMobileTab("editor");
         }}
         onClose={() => setFileSearchOpen(false)}
@@ -2949,7 +4094,15 @@ export default function CodeBonaIDEPage() {
         onPauseTyping={handlePauseTyping}
         onResumeTyping={handleResumeTyping}
         onStopTyping={handleStopTyping}
-        onExit={() => setIsCodingModeOpen(false)}
+        // Esc (or the close button) returns to the normal workspace:
+        // code-only mode closes AND the side panels come back. They
+        // were hidden when the session started and only restored on
+        // stop before, so Esc left a bare editor with no way back to
+        // the Explorer short of stopping the session.
+        onExit={() => {
+          setIsCodingModeOpen(false);
+          setShowPanels(true);
+        }}
       />
     </div>
   );
