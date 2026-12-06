@@ -1,12 +1,20 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import Editor, { OnMount } from "@monaco-editor/react";
+import Editor, { BeforeMount, OnChange, OnMount } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
 import { FileCode2, Sparkles, Gauge, Upload, Keyboard, Maximize2, Minimize2, Pause, Play, Square, Eye, EyeOff, Code2 } from "lucide-react";
 import { TypingSpeed, TypingDisplay } from "@/types/agent";
 import { HUMAN_TYPING_PRESETS } from "@/lib/humanTyping";
-import { syncModelContent } from "@/lib/editorSync";
 import { configureMonacoLoader } from "@/lib/monacoLoader";
+import {
+  applyStateToModel,
+  getOrCreateModel,
+  markModelContent,
+  modelUriForPath,
+  restoreViewState,
+  saveViewState,
+} from "@/lib/editorModels";
 
 // Self-hosted Monaco: point the loader at public/monaco/vs (copied
 // from the monaco-editor npm package at build time) instead of the
@@ -15,6 +23,111 @@ configureMonacoLoader();
 import type { MonacoLikeEditor } from "@/lib/keyboardAutomation";
 
 export type TypingRunState = "idle" | "typing" | "paused";
+
+// ---------------------------------------------------------------------------
+// Editor settings (persisted in localStorage; the Settings view reuses
+// these helpers). One versioned key under the `codebona.editor.*`
+// namespace, per-field validation on load, corrupt/unknown values fall
+// back to the defaults — the same pattern as
+// `codebona:human-mode-settings-v1`.
+// ---------------------------------------------------------------------------
+
+export type EditorThemeName = "dark" | "light" | "high-contrast";
+
+export interface EditorSettings {
+  /** "dark" -> vs-dark, "light" -> vs, "high-contrast" -> hc-black. */
+  theme: EditorThemeName;
+  fontSize: number;
+  fontFamily: string;
+  minimap: boolean;
+  wordWrap: "off" | "on";
+  lineNumbers: "on" | "off" | "relative";
+  tabSize: number;
+}
+
+export const EDITOR_SETTINGS_STORAGE_KEY = "codebona.editor.settings.v1";
+
+export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
+  theme: "dark",
+  fontSize: 13,
+  // JetBrains Mono is the font loaded in the root layout; the old
+  // `--font-geist-mono` variable was never defined anywhere, so the
+  // editor silently fell back to generic monospace.
+  fontFamily: "var(--font-jetbrains-mono), ui-monospace, monospace",
+  minimap: false,
+  wordWrap: "off",
+  lineNumbers: "on",
+  tabSize: 2,
+};
+
+function isEditorThemeName(v: unknown): v is EditorThemeName {
+  return v === "dark" || v === "light" || v === "high-contrast";
+}
+
+/** Load persisted editor settings (SSR-safe). Unknown/corrupt values
+ *  fall back to the defaults field by field. */
+export function loadEditorSettings(): EditorSettings {
+  if (typeof window === "undefined") return DEFAULT_EDITOR_SETTINGS;
+  try {
+    const raw = window.localStorage.getItem(EDITOR_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_EDITOR_SETTINGS;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
+      return DEFAULT_EDITOR_SETTINGS;
+    }
+    const o = parsed as Record<string, unknown>;
+    const fontSize =
+      typeof o.fontSize === "number" && Number.isFinite(o.fontSize)
+        ? Math.min(32, Math.max(8, Math.floor(o.fontSize)))
+        : DEFAULT_EDITOR_SETTINGS.fontSize;
+    const tabSize =
+      typeof o.tabSize === "number" && Number.isFinite(o.tabSize)
+        ? Math.min(8, Math.max(1, Math.floor(o.tabSize)))
+        : DEFAULT_EDITOR_SETTINGS.tabSize;
+    return {
+      theme: isEditorThemeName(o.theme) ? o.theme : DEFAULT_EDITOR_SETTINGS.theme,
+      fontSize,
+      fontFamily:
+        typeof o.fontFamily === "string" && o.fontFamily.length > 0
+          ? o.fontFamily
+          : DEFAULT_EDITOR_SETTINGS.fontFamily,
+      minimap:
+        typeof o.minimap === "boolean" ? o.minimap : DEFAULT_EDITOR_SETTINGS.minimap,
+      wordWrap: o.wordWrap === "on" ? "on" : "off",
+      lineNumbers:
+        o.lineNumbers === "off" || o.lineNumbers === "relative"
+          ? o.lineNumbers
+          : "on",
+      tabSize,
+    };
+  } catch {
+    return DEFAULT_EDITOR_SETTINGS;
+  }
+}
+
+/** Persist editor settings. Best-effort; never throws. */
+export function saveEditorSettings(settings: EditorSettings): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      EDITOR_SETTINGS_STORAGE_KEY,
+      JSON.stringify(settings)
+    );
+  } catch {
+    // Storage full / unavailable — settings simply are not persisted.
+  }
+}
+
+/** Monaco theme id for a settings theme. */
+export function monacoThemeForSettings(theme: EditorThemeName): string {
+  return theme === "light" ? "vs" : theme === "high-contrast" ? "hc-black" : "vs-dark";
+}
+
+export interface CursorInfo {
+  line: number;
+  column: number;
+  language: string;
+}
 
 interface CodeEditorPanelProps {
   filePath: string;
@@ -55,6 +168,26 @@ interface CodeEditorPanelProps {
   onEnterCodeOnly?: () => void;
   /** Called with the Monaco editor instance once it mounts. */
   onEditorMount?: (editor: MonacoLikeEditor) => void;
+  /** Path the AI is currently writing to, or null when it is writing
+      nothing. When provided it takes precedence over `isAiEditing`
+      for the read-only decision. The editor is read-only only while
+      the AI writes THIS file; otherwise it is editable. */
+  aiWritingPath?: string | null;
+  /** Manual edit callback: the user typed in the editor. The panel
+      never calls the workspace API itself — the owner updates the
+      correct FileNode (and autosave) from this. Editing is only
+      enabled when this callback is provided: without it a manual
+      edit would live in the model only and be reverted by the next
+      sync, so the editor stays read-only instead. */
+  onManualEdit?: (path: string, newContent: string) => void;
+  /** Real cursor position + language, for the status bar. Fires on
+      cursor moves and on file/language switches. */
+  onCursorChange?: (info: CursorInfo) => void;
+  /** Editor settings (theme, font, minimap, word wrap, line
+      numbers, tab size). Defaults to the persisted settings from
+      localStorage when omitted; the Settings view reuses
+      load/saveEditorSettings. */
+  settings?: EditorSettings;
 }
 
 export function CodeEditorPanel({
@@ -83,28 +216,102 @@ export function CodeEditorPanel({
   codeOnlyActive = false,
   onEnterCodeOnly,
   onEditorMount,
+  aiWritingPath,
+  onManualEdit,
+  onCursorChange,
+  settings,
 }: CodeEditorPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
   const [editorMounted, setEditorMounted] = useState(false);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const [fallbackDismissed, setFallbackDismissed] = useState(false);
-  // Last content applied to the Monaco model, per file — the model
-  // is synced incrementally (src/lib/editorSync.ts) instead of
-  // being replaced wholesale on every keystroke, which used to
-  // reset the scroll and cursor to the top of a long file.
-  const lastAppliedRef = useRef<{ path: string; content: string } | null>(
-    null
-  );
-
+  // Persisted editor settings (used when no `settings` prop is passed).
+  const [storedSettings] = useState<EditorSettings>(loadEditorSettings);
+  const effectiveSettings = settings ?? storedSettings;
+  // Path of the file the editor is currently displaying. The <Editor>
+  // swaps models itself via its `path` prop; this ref is what the
+  // onChange guard and the view-state save use to key the model.
+  const displayedPathRef = useRef(filePath);
+  // Real Monaco cursor position (status bar + onCursorChange). Before
+  // mount this falls back to the content-derived end-of-file position.
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  const cursorDisposableRef = useRef<{ dispose(): void } | null>(null);
+  const scrollDisposableRef = useRef<{ dispose(): void } | null>(null);
+  // Latest props for listeners attached once at mount (avoids stale
+  // closures without re-subscribing).
+  const onCursorChangeRef = useRef(onCursorChange);
+  const onManualEditRef = useRef(onManualEdit);
+  const languageRef = useRef(language);
+  // Keep the listener refs current after every render (never assign
+  // refs during render — React 19 forbids it).
   useEffect(() => {
-    lastAppliedRef.current = syncModelContent(
-      editorRef.current?.getModel() ?? null,
-      lastAppliedRef.current,
-      filePath,
-      content
-    );
-  }, [content, filePath]);
+    onCursorChangeRef.current = onCursorChange;
+    onManualEditRef.current = onManualEdit;
+    languageRef.current = language;
+  });
+
+  // --- Manual-edit vs AI-typing guard -------------------------------
+  // AI edits reach the model through ONE path only: the sync effect
+  // below, which calls applyStateToModel() (the frozen incremental
+  // sync in src/lib/editorSync.ts). That call runs inside
+  // `applyingAiEditRef = true ... finally false`, and the model
+  // fires onDidChangeModelContent synchronously during applyEdits /
+  // setValue — so the onChange handler below sees the flag set and
+  // ignores the event. A real user keystroke arrives with the flag
+  // clear. The two directions can therefore never echo each other:
+  //   AI state -> model:  sync effect, flag set, onChange ignored.
+  //   User model -> state: onChange, flag clear, onManualEdit called
+  //     AND the model's new content is recorded as the sync base
+  //     (markModelContent), so the sync effect that runs after the
+  //     state update sees prev.content === content and applies nothing.
+  // Never run syncModelContent from inside onDidChangeModelContent —
+  // that would be a feedback loop.
+  const applyingAiEditRef = useRef(false);
+
+  // Whether the AI is writing THIS file (read-only) or not (editable).
+  const aiWritingThisFile =
+    aiWritingPath !== undefined ? aiWritingPath === filePath : isAiEditing;
+  // Manual editing is only possible when the owner wires onManualEdit;
+  // otherwise edits would be lost on the next sync, so stay read-only.
+  const manualEditingEnabled = onManualEdit !== undefined;
+  const readOnly = aiWritingThisFile || !manualEditingEnabled;
+
+  // Sync the active file's model with React state, incrementally.
+  // Runs on every content change (AI keystroke) and on file/language
+  // switch. The <Editor> component already swapped the model to the
+  // registry model for `filePath` via its `path` prop (and restored
+  // its own saved view state); this effect makes sure the registry
+  // knows the model and that its content matches state, then restores
+  // the registry's saved cursor/scroll on a tab switch.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco) return;
+    const model = getOrCreateModel(monaco, filePath, content, language);
+    if (editor.getModel() !== model) editor.setModel(model);
+    const switched = filePath !== displayedPathRef.current;
+    applyingAiEditRef.current = true;
+    try {
+      applyStateToModel(model, filePath, content);
+    } finally {
+      applyingAiEditRef.current = false;
+    }
+    if (switched) {
+      restoreViewState(editor, filePath);
+      displayedPathRef.current = filePath;
+      const pos = editor.getPosition();
+      if (pos) {
+        const next = { line: pos.lineNumber, column: pos.column };
+        setCursor(next);
+        onCursorChangeRef.current?.({
+          ...next,
+          language: languageRef.current,
+        });
+      }
+    }
+  }, [content, filePath, language]);
 
   // Monaco is self-hosted (public/monaco/vs) and shows its default
   // "Loading..." forever if that request fails. After 15s without a mount,
@@ -114,6 +321,17 @@ export function CodeEditorPanel({
     const t = setTimeout(() => setLoadTimedOut(true), 15000);
     return () => clearTimeout(t);
   }, [editorMounted]);
+
+  // Last-chance view-state save on unmount (e.g. code-only mode hides
+  // this panel). Cursor/scroll listeners already save continuously,
+  // so this is a backstop. Errors are swallowed inside saveViewState.
+  useEffect(() => {
+    return () => {
+      saveViewState(editorRef.current, displayedPathRef.current);
+      cursorDisposableRef.current?.dispose();
+      scrollDisposableRef.current?.dispose();
+    };
+  }, []);
 
   // Cursor position and last-typed key are derived from the content during
   // render — no state updates inside effects are needed for them.
@@ -142,16 +360,81 @@ export function CodeEditorPanel({
     { id: "fast", label: "Fast" },
   ];
 
-  const handleEditorMount: OnMount = (editor) => {
+  // Pre-register the model before <Editor> creates its own, so the
+  // component reuses the registry model (same URI) instead of making
+  // a second model for the same file.
+  const handleBeforeMount: BeforeMount = (monaco) => {
+    monacoRef.current = monaco;
+    getOrCreateModel(monaco, filePath, content, language);
+  };
+
+  const handleEditorMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    lastAppliedRef.current = syncModelContent(
-      editor.getModel(),
-      lastAppliedRef.current,
-      filePath,
-      content
-    );
+    monacoRef.current = monaco;
+    const model = getOrCreateModel(monaco, filePath, content, language);
+    if (editor.getModel() !== model) editor.setModel(model);
+    applyingAiEditRef.current = true;
+    try {
+      applyStateToModel(model, filePath, content);
+    } finally {
+      applyingAiEditRef.current = false;
+    }
+    restoreViewState(editor, filePath);
+    displayedPathRef.current = filePath;
+    const pos = editor.getPosition();
+    if (pos) {
+      const next = { line: pos.lineNumber, column: pos.column };
+      setCursor(next);
+      onCursorChangeRef.current?.({ ...next, language });
+    }
+    // Keep the registry's view state fresh as the user moves around,
+    // so switching tabs (or returning from code-only mode) restores
+    // the exact cursor/scroll for this file.
+    cursorDisposableRef.current?.dispose();
+    scrollDisposableRef.current?.dispose();
+    cursorDisposableRef.current = editor.onDidChangeCursorPosition((e) => {
+      const next = { line: e.position.lineNumber, column: e.position.column };
+      setCursor(next);
+      saveViewState(editor, displayedPathRef.current);
+      onCursorChangeRef.current?.({
+        ...next,
+        language: languageRef.current,
+      });
+    });
+    scrollDisposableRef.current = editor.onDidScrollChange(() => {
+      saveViewState(editor, displayedPathRef.current);
+    });
+    // Go to Definition: Monaco's built-in command (F12 works natively
+    // too). Exposed as an editor action so it appears in the context
+    // menu; the lookup itself is the language service's, not ours.
+    try {
+      editor.addAction({
+        id: "codebona.gotoDefinition",
+        label: "Go to Definition",
+        contextMenuGroupId: "navigation",
+        contextMenuOrder: 1,
+        run: (ed) => {
+          ed.trigger("codebona", "editor.action.revealDefinition", undefined);
+        },
+      });
+    } catch {
+      // Standalone Monaco always supports addAction; ignore if not.
+    }
     setEditorMounted(true);
     onEditorMount?.(editor);
+  };
+
+  // Manual edits (and ONLY manual edits — see the guard above).
+  const handleEditorChange: OnChange = (value) => {
+    if (value === undefined) return;
+    // AI-applied sync: already in React state, do not echo it back.
+    if (applyingAiEditRef.current) return;
+    const path = displayedPathRef.current;
+    // Record the model's new content as the sync base first, so the
+    // sync effect that follows the state update is a no-op instead
+    // of re-applying the user's own keystroke.
+    markModelContent(path, value);
+    onManualEditRef.current?.(path, value);
   };
 
   // Keep the Monaco cursor following the AI as code is typed, and
@@ -181,6 +464,13 @@ export function CodeEditorPanel({
     onUploadFile(file.name, text);
     e.target.value = "";
   };
+
+  // Status bar shows the real Monaco cursor once mounted; before
+  // mount it falls back to the content-derived end-of-file position
+  // (which is where the caret is while the AI types).
+  const displayCursor = editorMounted
+    ? cursor
+    : { line: cursorPos.line, column: cursorPos.col };
 
   return (
     <section className="h-full flex flex-col bg-[#07070b] min-w-0">
@@ -422,29 +712,57 @@ export function CodeEditorPanel({
       </div>
 
       {/* Monaco Editor */}
-      <div className="relative flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0 bg-[#1e1e1e]">
         <Editor
           height="100%"
           language={language}
+          // One model per file, via its registry URI: @monaco-editor/react
+          // reuses the model for this URI (getOrCreateModel, above) and
+          // restores its saved view state on tab switches.
+          path={modelUriForPath(filePath)}
+          // Do NOT let the component dispose the model on unmount: the
+          // registry owns it, and the panel unmounts whenever code-only
+          // mode hides the normal workspace. Disposal is disposeModel()
+          // on tab close, after switching away.
+          keepCurrentModel
           // Uncontrolled: the model is synced incrementally by
-          // syncModelContent (see above). A controlled `value` would
-          // replace the whole model on every keystroke and reset the
-          // scroll/cursor to the top of a long file.
+          // applyStateToModel (src/lib/editorSync.ts). A controlled
+          // `value` would replace the whole model on every keystroke
+          // and reset the scroll/cursor to the top of a long file.
           defaultValue={content}
-          theme="vs-dark"
+          theme={monacoThemeForSettings(effectiveSettings.theme)}
+          beforeMount={handleBeforeMount}
           onMount={handleEditorMount}
+          onChange={handleEditorChange}
           options={{
-            readOnly: true,
-            minimap: { enabled: false },
-            fontSize: 13,
-            lineNumbers: "on",
+            // Editable unless the AI is writing THIS file (or no
+            // manual-edit callback is wired — see the guard above).
+            readOnly,
+            minimap: { enabled: effectiveSettings.minimap },
+            fontSize: effectiveSettings.fontSize,
+            lineNumbers: effectiveSettings.lineNumbers,
+            wordWrap: effectiveSettings.wordWrap,
+            tabSize: effectiveSettings.tabSize,
             scrollBeyondLastLine: false,
             automaticLayout: true,
             padding: { top: 12, bottom: 12 },
-            fontFamily: "var(--font-geist-mono), monospace",
+            fontFamily: effectiveSettings.fontFamily,
             renderLineHighlight: "all",
             cursorBlinking: "blink",
             cursorStyle: "line",
+            smoothScrolling: true,
+            folding: true,
+            matchBrackets: "always",
+            bracketPairColorization: { enabled: true },
+            autoClosingBrackets: "languageDefined",
+            autoClosingQuotes: "languageDefined",
+            autoClosingOvertype: "auto",
+            guides: { indentation: true, bracketPairs: true },
+            multiCursorModifier: "ctrlCmd",
+            selectionHighlight: true,
+            suggest: { preview: true },
+            quickSuggestions: true,
+            find: { addExtraSpaceOnTop: false },
           }}
         />
         {loadTimedOut && !editorMounted && !fallbackDismissed && (
@@ -552,7 +870,7 @@ export function CodeEditorPanel({
         </div>
         <div className="flex items-center gap-3">
           <span>
-            Ln {cursorPos.line}, Col {cursorPos.col}
+            Ln {displayCursor.line}, Col {displayCursor.column}
           </span>
           {typingDisplay === "visible" && (
             <span className="uppercase text-zinc-500">{typingSpeed}</span>

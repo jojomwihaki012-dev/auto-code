@@ -1,5 +1,51 @@
 @import "tailwindcss";
 
+/* ------------------------------------------------------------------ */
+/* Main IDE grid (workspace page <main>) — plain CSS, NOT Tailwind   */
+/* arbitrary values.                                                  */
+/*                                                                    */
+/* The desktop layout used to be `lg:grid-cols-[48px_240px_1fr_360px]`*/
+/* (and the `[48px_1fr_360px]` variant). Those utilities were silently*/
+/* absent from the production CSS — a fresh `next build --webpack`    */
+/* emitted byte-identical stale CSS that still contained the older    */
+/* `lg:grid-cols-[240px_1fr_360px]` rule and no `48px` at all, even   */
+/* though the classes are in the source and Tailwind compiles them    */
+/* fine in isolation — so <main> fell back to a single-column grid,   */
+/* the sidebar / editor / right panel stacked as three stretched      */
+/* rows, and the editor pane collapsed to ~0px (Monaco measured       */
+/* 1440x5) with no code visible. Plain CSS in this file is always     */
+/* emitted with globals.css, so the grid can never collapse that way  */
+/* again. `grid-template-rows: minmax(0, 1fr)` pins the single row to */
+/* the full height of <main> (itself flex-1 in the h-screen root), so */
+/* the editor column's flex-1 pane always has real height to fill.    */
+/* Column counts must match the three grid items (<main> has exactly  */
+/* three children: sidebar wrapper, editor column, right panel). The  */
+/* sidebar wrapper is ONE item holding the 48px activity bar plus the */
+/* 240px panel side by side, so the open grid is a single 288px       */
+/* column for it — a four-column template would auto-place the editor */
+/* into the 240px column and the right panel into the 1fr column.     */
+/* Below `lg` these classes set nothing and <main> stays flex-col.    */
+/* ------------------------------------------------------------------ */
+@media (width >= 64rem) {
+  .ide-main-grid {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: 288px minmax(0, 1fr) 360px;
+  }
+  /* Sidebar (explorer panel) closed: activity bar + editor + right. */
+  .ide-main-grid--no-sidebar {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: 48px minmax(0, 1fr) 360px;
+  }
+  /* Panels hidden / editor focused: editor alone. */
+  .ide-main-grid--panels-hidden {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -140,5 +186,65 @@ body {
   .mock-pulse,
   .mock-progress {
     animation: none;
+  }
+}
+
+/* ---------- VS Code-style IDE theme (workspace only) ----------
+ * Design tokens for the workspace IDE shell (MenuBar, StatusBar,
+ * tabs, panels, palette). Scoped to `.ide-theme` on the workspace
+ * root and mirrored on `:root` so IDE components can use them
+ * without a second design system; the landing page and other
+ * routes do not consume these variables. Values are the VS Code
+ * dark palette. Nothing above was changed. */
+:root,
+.ide-theme {
+  --ide-editor-bg: #1e1e1e;
+  --ide-sidebar-bg: #252526;
+  --ide-activity-bg: #333333;
+  --ide-tab-bg: #252526;
+  --ide-tab-active-bg: #1e1e1e;
+  --ide-border: #3c3c3c;
+  --ide-text: #cccccc;
+  --ide-text-secondary: #858585;
+  --ide-accent: #007acc;
+  --ide-success: #4ec9b0;
+  --ide-warning: #cca700;
+  --ide-error: #f14c4c;
+  --ide-hover-bg: #2a2d2e;
+  --ide-selection-bg: #264f78;
+}
+
+@layer components {
+  /* Generic IDE panel (sidebar / side panel / bottom panel). */
+  .ide-panel {
+    background: var(--ide-sidebar-bg);
+    color: var(--ide-text);
+    border: 1px solid var(--ide-border);
+  }
+  /* Editor tab strip item; pair with .ide-tab-active for the active tab. */
+  .ide-tab {
+    background: var(--ide-tab-bg);
+    color: var(--ide-text-secondary);
+    border-right: 1px solid var(--ide-border);
+  }
+  .ide-tab-active {
+    background: var(--ide-tab-active-bg);
+    color: var(--ide-text);
+  }
+  /* Single-purpose border utility for IDE chrome. */
+  .ide-border {
+    border-color: var(--ide-border);
+  }
+  /* Menu bar container + dropdown items (MenuBar.tsx). */
+  .ide-menubar {
+    background: var(--ide-activity-bg);
+  }
+  .ide-menu-item {
+    color: var(--ide-text);
+  }
+  /* Bottom status bar (StatusBar.tsx). */
+  .ide-statusbar {
+    background: var(--ide-activity-bg);
+    color: var(--ide-text);
   }
 }

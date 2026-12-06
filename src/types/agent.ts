@@ -75,6 +75,16 @@ export interface FileNode {
   content?: string;
   children?: FileNode[];
   isOpen?: boolean;
+  /**
+   * Monotonically increasing content revision, bumped by
+   * upsertFileInTree whenever a file's content changes (new files
+   * start at 1; nodes without a rev — e.g. the INITIAL_FILES
+   * template and states saved before revs existed — count as 0).
+   * The workspace save guard (mergeFilesForSave in demoAgent.ts)
+   * uses it to drop a stale file version instead of overwriting a
+   * newer one. Renames preserve it (renameNode spreads the node).
+   */
+  rev?: number;
 }
 
 export interface AgentTask {
