@@ -86,6 +86,26 @@ export function SessionConfigModal({
   const [keepAliveEnabled, setKeepAliveEnabled] = useState(
     initialConfig.keepAliveEnabled ?? true
   );
+  // Anti-idle: while a session runs, press F15 once a minute so
+  // the keyboard does not register as idle. F15 types no
+  // character and triggers no shortcut. In the desktop app that
+  // is a real OS-level key event (enigo) and can reset an OS
+  // idle timer; in the browser it is synthetic DOM events only
+  // and cannot stop the screen locking. On by default; it stops
+  // when the session is paused by the user, stops, or completes.
+  const [antiIdleEnabled, setAntiIdleEnabled] = useState(
+    initialConfig.antiIdleEnabled ?? true
+  );
+  // Human mistakes: while typing, occasionally make a realistic
+  // slip — a transposed or mistyped identifier, a duplicated
+  // word, a late closing bracket/semicolon — and then fix it
+  // with real Backspace / retype, the way a person does. On by
+  // default. The final file is always exactly the intended
+  // content; a mistake is never left in a saved file. The
+  // estimate does not include the few seconds a fix costs.
+  const [humanErrorsEnabled, setHumanErrorsEnabled] = useState(
+    initialConfig.humanErrorsEnabled ?? true
+  );
   // Keyboard driver: how keystrokes reach the editor. Monaco is the
   // default (most reliable in this app); Synthetic dispatches real
   // DOM key events to the editor element (isTrusted: false — they
@@ -161,6 +181,8 @@ export function SessionConfigModal({
       codingLength,
       codeOnlyMode,
       keepAliveEnabled,
+      antiIdleEnabled,
+      humanErrorsEnabled,
       keyboardDriver,
     });
   };
@@ -415,6 +437,82 @@ export function SessionConfigModal({
               }`}
             >
               {keepAliveEnabled ? "On" : "Off"}
+            </button>
+          </div>
+
+          {/* Anti-idle — one harmless F15 press a minute while a
+              session runs, so the keyboard does not register as
+              idle during long coding runs. F15 is normally
+              unbound: it types no character, moves no caret and
+              triggers no shortcut. In the desktop app the press
+              is a real OS-level key event (enigo) and can reset
+              an OS idle timer; in the browser it is synthetic DOM
+              events only (isTrusted: false) and cannot stop the
+              screen locking or the machine sleeping — use the
+              desktop app for real anti-idle. Stops when the
+              session is paused by the user, stops, or completes;
+              it keeps signalling through work/rest breaks. */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-3">
+            <div>
+              <span className="block text-xs font-medium text-zinc-200">
+                Anti-idle keyboard signal
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                Press F15 once a minute while coding, so the keyboard
+                never looks idle. Real OS-level signal in the desktop
+                app; synthetic events only in the browser.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={antiIdleEnabled}
+              aria-label="Anti-idle keyboard signal"
+              onClick={() => setAntiIdleEnabled((v) => !v)}
+              className={`shrink-0 inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                antiIdleEnabled
+                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                  : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+              }`}
+            >
+              {antiIdleEnabled ? "On" : "Off"}
+            </button>
+          </div>
+
+          {/* Human mistakes — occasionally make a realistic slip
+              while typing (a transposed or mistyped identifier, a
+              duplicated word, a late closing bracket/semicolon)
+              and then fix it with real Backspace / retype, the
+              way a person does. The slip is visible in the typing
+              stream while it happens; the finished file is always
+              exactly the intended code, and a mistake is never
+              left in a saved file. No new UI is added while
+              coding: in invisible typing mode the fix is logged
+              like any other Backspace, and nothing shows in
+              code-only mode. */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-3">
+            <div>
+              <span className="block text-xs font-medium text-zinc-200">
+                Make mistakes &amp; fix them
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                Slip like a human about once every few dozen lines,
+                then correct it. The finished file is always exact.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={humanErrorsEnabled}
+              aria-label="Make mistakes and fix them"
+              onClick={() => setHumanErrorsEnabled((v) => !v)}
+              className={`shrink-0 inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                humanErrorsEnabled
+                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                  : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+              }`}
+            >
+              {humanErrorsEnabled ? "On" : "Off"}
             </button>
           </div>
 

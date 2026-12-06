@@ -49,6 +49,13 @@ fn key_for_name(name: &str) -> Option<Key> {
         "End" => Key::End,
         "PageUp" => Key::PageUp,
         "PageDown" => Key::PageDown,
+        // Anti-idle pulse key (see src/lib/antiIdle.ts): F15 is
+        // normally unbound on every OS, so pressing it types no
+        // character and triggers no shortcut — it only registers
+        // as keyboard activity, which is what resets an OS idle
+        // timer. enigo maps it on Linux (X11 F15), Windows
+        // (VK_F15) and macOS (kVK_F15).
+        "F15" => Key::F15,
         _ => return None,
     })
 }
@@ -99,6 +106,10 @@ mod tests {
         type_text("test").expect("enigo should type text");
         press_key("Enter").expect("enigo should press Enter");
         press_shortcut("save").expect("enigo should press Ctrl+S");
+        // Anti-idle pulse: F15 must post without error — it is
+        // the key the desktop app presses once a minute while a
+        // session is active to keep the keyboard from idling.
+        press_key("F15").expect("enigo should press F15");
         assert!(press_key("NoSuchKey").is_err());
         assert!(press_shortcut("nope").is_err());
     }
