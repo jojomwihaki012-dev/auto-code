@@ -43,6 +43,22 @@ export interface StatusBarProps {
    *  when no real diagnostic source is wired — the segment is
    *  then hidden rather than showing a fabricated 0. */
   problemsCount?: { errors: number; warnings: number };
+  /** Anti-idle keyboard signal (see antiIdle.ts). Pass only
+   *  while a session is active — the segment is then shown in
+   *  the normal workspace only, never in code-only mode (the
+   *  status bar itself is inside the code-only gate). `active`
+   *  means a pulse is being emitted on schedule; `enabled`
+   *  false means the user turned it off; active false with
+   *  enabled true means the session is paused by the user.
+   *  `path` is "desktop" for the real OS-level F15 press and
+   *  "browser" for synthetic DOM events, which do NOT reset OS
+   *  idle timers. Omit the prop when no session is active. */
+  antiIdle?: {
+    active: boolean;
+    enabled: boolean;
+    pulseCount: number;
+    path: "desktop" | "browser" | null;
+  };
   /** Click handlers for the segments that open a view/setting.
    *  A segment without a handler renders as plain text (not a
    *  button), so nothing looks clickable that does nothing. */
@@ -54,6 +70,9 @@ export interface StatusBarProps {
   onClickBridge?: () => void;
   onClickProblems?: () => void;
   onClickEditorStatus?: () => void;
+  /** Toggle the anti-idle setting. The segment is a button only
+   *  when this is supplied. */
+  onClickAntiIdle?: () => void;
 }
 
 function Segment({
@@ -112,6 +131,7 @@ export function StatusBar({
   vscodeBridgeStatus,
   typingDisplay = "invisible",
   problemsCount,
+  antiIdle,
   onClickLanguage,
   onClickLineColumn,
   onClickEncoding,
@@ -120,6 +140,7 @@ export function StatusBar({
   onClickBridge,
   onClickProblems,
   onClickEditorStatus,
+  onClickAntiIdle,
 }: StatusBarProps) {
   const typingVisible = typingDisplay === "visible";
   // Invisible typing (default): never show typing/paused state.
@@ -154,6 +175,29 @@ export function StatusBar({
       : vscodeBridgeStatus === "disconnected"
         ? "VS Code Bridge: disconnected"
         : "VS Code Bridge: off";
+
+  // Anti-idle segment (only when a session is active — the prop
+  // is omitted otherwise). Not a typing indicator: it says
+  // whether the keyboard signal is being emitted, and it is
+  // honest about the path — "desktop" is a real OS-level F15
+  // press that can reset an OS idle timer; "browser" is
+  // synthetic DOM events that cannot.
+  const antiIdleLabel = antiIdle
+    ? antiIdle.active
+      ? `Anti-idle · F15 · ${antiIdle.pulseCount}`
+      : antiIdle.enabled
+        ? "Anti-idle paused"
+        : "Anti-idle off"
+    : null;
+  const antiIdleTitle = antiIdle
+    ? antiIdle.active
+      ? antiIdle.path === "desktop"
+        ? `Anti-idle active: real OS-level F15 press every minute via the desktop app (pulse ${antiIdle.pulseCount}). Click to turn off.`
+        : `Anti-idle active: synthetic F15 DOM events every minute (pulse ${antiIdle.pulseCount}). These do NOT reset OS idle timers — use the desktop app for real anti-idle. Click to turn off.`
+      : antiIdle.enabled
+        ? "Anti-idle paused with the session — it resumes when the session resumes. Click to turn off."
+        : "Anti-idle is off — the keyboard can idle during coding. Click to turn on."
+    : undefined;
 
   return (
     <footer
@@ -237,6 +281,27 @@ export function StatusBar({
             {vscodeBridgeStatus === "connected" ? "◉ Bridge" : "○ Bridge"}
           </span>
         </Segment>
+        {antiIdle && antiIdleLabel && (
+          <Segment label={antiIdleLabel} title={antiIdleTitle} onClick={onClickAntiIdle}>
+            <span
+              className={
+                antiIdle.active
+                  ? "text-[var(--ide-success)]"
+                  : "text-[var(--ide-text-secondary)]"
+              }
+            >
+              <span className="inline-flex items-center gap-1">
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    antiIdle.active ? "bg-[var(--ide-success)]" : "bg-[var(--ide-warning)]"
+                  }`}
+                />
+                {antiIdleLabel}
+              </span>
+            </span>
+          </Segment>
+        )}
       </div>
     </footer>
   );

@@ -69,6 +69,7 @@ import {
   applyHumanTypingEvent,
   planHumanTyping,
   type HumanTypingEvent,
+  type HumanTypingMistake,
 } from "@/lib/humanTyping";
 import {
   buildKeyboardScriptForText,
@@ -98,6 +99,10 @@ import {
   type KeepAliveState,
   type TypingResumeState,
 } from "@/lib/keepAlive";
+import {
+  AntiIdleManager,
+  type AntiIdlePath,
+} from "@/lib/antiIdle";
 import { RightPanel } from "@/components/ide/RightPanel";
 import { ActivityBar, type ActivityView } from "@/components/ide/ActivityBar";
 import {
@@ -244,6 +249,20 @@ export default function CodeBonaIDEPage() {
   // the honest limits (no closed browser, no trial extension).
   const [keepAliveEnabled, setKeepAliveEnabled] = useState(true);
   const keepAliveEnabledRef = useRef(true);
+  // Anti-idle: while a session runs, press F15 once a minute so
+  // the keyboard does not register as idle (see antiIdle.ts).
+  // On by default; persisted with the other session settings.
+  // In the desktop app the press is a real OS-level key event
+  // (enigo) and can reset an OS idle timer; in the browser it
+  // is synthetic DOM events only and cannot.
+  const [antiIdleEnabled, setAntiIdleEnabled] = useState(true);
+  const antiIdleEnabledRef = useRef(true);
+  // Human mistakes: while typing, occasionally make a realistic
+  // slip and then fix it with real Backspace / retype, the way a
+  // person does (see humanTyping.ts). On by default; persisted
+  // with the other session settings.
+  const [humanErrorsEnabled, setHumanErrorsEnabled] = useState(true);
+  const humanErrorsEnabledRef = useRef(true);
   // Keyboard driver: how keystrokes reach the editor. "monaco"
   // (default) sends them through the editor itself; "synthetic"
   // dispatches real DOM KeyboardEvents to the editor element
@@ -275,6 +294,24 @@ export default function CodeBonaIDEPage() {
   const [keepAliveNowMs, setKeepAliveNowMs] = useState(0);
   const wakeLockManagerRef = useRef<WakeLockManager | null>(null);
   const audioFallbackRef = useRef<SilentAudioFallback | null>(null);
+  // Anti-idle pulse state, for the status bar indicator (normal
+  // workspace only — never in code-only mode). Updated at most
+  // once a minute, so the re-render cost is negligible.
+  const antiIdleManagerRef = useRef<AntiIdleManager | null>(null);
+  const [antiIdlePulseCount, setAntiIdlePulseCount] = useState(0);
+  const [antiIdlePath, setAntiIdlePath] = useState<AntiIdlePath | null>(null);
+  // The deliberate-mistake cycle currently open in the typing
+  // loop, if any: the file transiently holds wrong content while
+  // it is open, and the typed text must be rolled back to
+  // `correctPrefixLength` before it is saved or recorded as a
+  // resume point. Set when the loop applies a tagged event,
+  // cleared when the correction is done (see completeMistakeCycle).
+  const mistakeCycleRef = useRef<HumanTypingMistake | null>(null);
+  // Completed mistake cycles in this session, exposed only
+  // through window.__codebonaMistakes for the smoke test — no
+  // visible UI is built on it, so invisible typing and
+  // code-only mode are unaffected.
+  const mistakeCyclesCompletedRef = useRef(0);
   // Resume offer: an interrupted typing run found in localStorage
   // (reload / tab close / network drop mid-file). Shown in the
   // normal workspace only — never in code-only mode, where no
@@ -638,6 +675,31 @@ export default function CodeBonaIDEPage() {
         saveInFlightRef.current = true;
         setSaveStatus("saving");
         const snap = workspaceSnapshotRef.current;
+        // A mistake cycle open in the typing loop means the file
+        // being typed transiently holds wrong content (see
+        // humanTyping.ts). Never persist it: roll that one file
+        // back to the last correct prefix for this save. The live
+        // editor still shows the slip until the correction lands;
+        // the next save after the cycle closes persists the
+        // corrected text. Only when the save is built from the
+        // live snapshot — an explicit `files` override (e.g. a
+        // finished upload retype) is already exact and is left
+        // alone.
+        let filesForSave = pending?.files ?? snap.files;
+        if (mistakeCycleRef.current && !pending?.files) {
+          const step = planRef.current.steps[stepIndexRef.current];
+          if (step?.filePath) {
+            filesForSave = upsertFileInTree(
+              filesForSave,
+              step.filePath,
+              typedSoFarRef.current.slice(
+                0,
+                mistakeCycleRef.current.correctPrefixLength
+              ),
+              step.language ?? "typescript"
+            );
+          }
+        }
         // Save guard: never let a stale snapshot overwrite a newer
         // file version already saved. The body may be built from a
         // pre-render snapshot (flushSaveSoon fires in the same tick
@@ -645,7 +707,7 @@ export default function CodeBonaIDEPage() {
         // sessionSnapshotRef (file-completion trailing saves), so any
         // file whose saved revision is higher wins the merge.
         const filesToSave = mergeFilesForSave(
-          pending?.files ?? snap.files,
+          filesForSave,
           lastSavedFilesRef.current ?? []
         );
         const body = {
@@ -720,7 +782,18 @@ export default function CodeBonaIDEPage() {
     const steps = planRef.current.steps;
     const step = steps[stepIndexRef.current];
     if (!step || !step.filePath || !step.code) return;
-    if (typedSoFarRef.current.length === 0) return;
+    // While a mistake cycle is open the typed text holds the wrong
+    // token: record the last correct prefix instead, so a resume
+    // after a reload continues from correct text (the saved file
+    // holds the same prefix — see the rollback in
+    // saveWorkspaceNow).
+    const effectiveTypedLength = mistakeCycleRef.current
+      ? Math.min(
+          typedSoFarRef.current.length,
+          mistakeCycleRef.current.correctPrefixLength
+        )
+      : typedSoFarRef.current.length;
+    if (effectiveTypedLength === 0) return;
     saveTypingResume({
       version: 1,
       task: config.task,
@@ -728,7 +801,7 @@ export default function CodeBonaIDEPage() {
       language: step.language ?? "typescript",
       recipeId: step.recipeId ?? step.id,
       stepId: step.id,
-      typedLength: typedSoFarRef.current.length,
+      typedLength: effectiveTypedLength,
       codingLength: codingLengthRef.current,
       codeOnlyMode: codeOnlyModeRef.current,
       totalDurationMinutes: config.totalDurationMinutes,
@@ -752,6 +825,78 @@ export default function CodeBonaIDEPage() {
   useEffect(() => {
     persistTypingResumeThrottledRef.current = persistTypingResumeThrottled;
   }, [persistTypingResumeThrottled]);
+
+  // Mark the open mistake cycle complete: count it (exposed only
+  // through window.__codebonaMistakes for the smoke test — no
+  // visible UI, so invisible typing and code-only mode are
+  // unaffected) and log one summary line through the same
+  // channel as the typo fix (hidden while invisible typing is
+  // on). The wrong content is already gone from the typed text
+  // by the time this runs — for identifier / duplicated-word
+  // cycles the first untagged retype event closes the cycle; a
+  // missing-closer cycle closes when the closer itself is typed.
+  const completeMistakeCycle = useCallback(
+    (filePath: string | undefined) => {
+      const cycle = mistakeCycleRef.current;
+      if (!cycle) return;
+      mistakeCycleRef.current = null;
+      mistakeCyclesCompletedRef.current += 1;
+      if (typeof window !== "undefined") {
+        (
+          window as unknown as {
+            __codebonaMistakes?: {
+              completed: number;
+              lastKind: string;
+              lastAt: number;
+            };
+          }
+        ).__codebonaMistakes = {
+          completed: mistakeCyclesCompletedRef.current,
+          lastKind: cycle.kind,
+          lastAt: Date.now(),
+        };
+      }
+      const label =
+        cycle.kind === "transposed-identifier"
+          ? "transposed identifier"
+          : cycle.kind === "wrong-identifier"
+            ? "mistyped identifier"
+            : cycle.kind === "missing-closer"
+              ? "missing closer added late"
+              : "duplicated word removed";
+      appendTypingActivity(`Fixed a slip — ${label}`, filePath);
+    },
+    [appendTypingActivity]
+  );
+
+  // Roll an open mistake cycle back in the live file tree (and in
+  // the loop's typed text) to the last correct prefix. Used when
+  // a session ends mid-cycle — a deliberate stop, or the timer
+  // completing — so the editor never shows a slip as the finished
+  // result. The disk save for the same moment is handled by the
+  // rollback inside saveWorkspaceNow; this only fixes what the
+  // user sees. A pause does NOT roll back: the cycle finishes
+  // when typing resumes.
+  const rollbackOpenMistakeCycle = useCallback(() => {
+    const cycle = mistakeCycleRef.current;
+    if (!cycle) return;
+    const step = planRef.current.steps[stepIndexRef.current];
+    const rolledBack = typedSoFarRef.current.slice(
+      0,
+      cycle.correctPrefixLength
+    );
+    typedSoFarRef.current = rolledBack;
+    mistakeCycleRef.current = null;
+    if (step?.filePath) {
+      // Capture into locals: narrowing on `step.filePath` does
+      // not survive into the setFiles updater closure.
+      const filePath = step.filePath;
+      const language = step.language ?? "typescript";
+      setFiles((prev) =>
+        upsertFileInTree(prev, filePath, rolledBack, language)
+      );
+    }
+  }, []);
   // Reload / tab close mid-typing: the resume state above is
   // written synchronously (localStorage), and the workspace state
   // is sent with sendBeacon as a best effort — fetch() would not
@@ -872,6 +1017,8 @@ export default function CodeBonaIDEPage() {
             codingLength?: unknown;
             codeOnlyMode?: unknown;
             keepAliveEnabled?: unknown;
+            antiIdleEnabled?: unknown;
+            humanErrorsEnabled?: unknown;
             keyboardDriver?: unknown;
           };
           if (typeof parsed.humanModeEnabled === "boolean") {
@@ -913,6 +1060,14 @@ export default function CodeBonaIDEPage() {
             setKeepAliveEnabled(parsed.keepAliveEnabled);
             keepAliveEnabledRef.current = parsed.keepAliveEnabled;
           }
+          if (typeof parsed.antiIdleEnabled === "boolean") {
+            setAntiIdleEnabled(parsed.antiIdleEnabled);
+            antiIdleEnabledRef.current = parsed.antiIdleEnabled;
+          }
+          if (typeof parsed.humanErrorsEnabled === "boolean") {
+            setHumanErrorsEnabled(parsed.humanErrorsEnabled);
+            humanErrorsEnabledRef.current = parsed.humanErrorsEnabled;
+          }
           if (isKeyboardDriverId(parsed.keyboardDriver)) {
             setKeyboardDriver(parsed.keyboardDriver);
             keyboardDriverRef.current = parsed.keyboardDriver;
@@ -932,13 +1087,13 @@ export default function CodeBonaIDEPage() {
     try {
       window.localStorage.setItem(
         "codebona:human-mode-settings-v1",
-        JSON.stringify({ humanModeEnabled, typingSpeed, stopAfterCurrentFile, typingDisplay, codingLength, codeOnlyMode, keepAliveEnabled, keyboardDriver })
+        JSON.stringify({ humanModeEnabled, typingSpeed, stopAfterCurrentFile, typingDisplay, codingLength, codeOnlyMode, keepAliveEnabled, antiIdleEnabled, humanErrorsEnabled, keyboardDriver })
       );
     } catch {
       // Storage unavailable (private mode, etc.): settings just
       // don't persist for this browser.
     }
-  }, [settingsLoaded, humanModeEnabled, typingSpeed, stopAfterCurrentFile, typingDisplay, codingLength, codeOnlyMode, keepAliveEnabled, keyboardDriver]);
+  }, [settingsLoaded, humanModeEnabled, typingSpeed, stopAfterCurrentFile, typingDisplay, codingLength, codeOnlyMode, keepAliveEnabled, antiIdleEnabled, humanErrorsEnabled, keyboardDriver]);
 
   const handlePauseTyping = () => {
     typingPausedRef.current = true;
@@ -1194,6 +1349,46 @@ export default function CodeBonaIDEPage() {
       if (fallbackOn) fallback.stop();
     };
   }, [sessionActive, keepAliveEnabled]);
+
+  // ---- Anti-idle keyboard signal ---------------------------------
+  // While a session is active AND not paused by the user, press
+  // F15 once a minute (see src/lib/antiIdle.ts) so the keyboard
+  // does not register as idle during long coding runs. Unlike
+  // the heartbeat above, a user pause STOPS the signal: pausing
+  // is the user deliberately stopping work, and the signal must
+  // never run when no session is active. A work/rest break
+  // (status "break") is still a running session, so the signal
+  // continues through it — the typing loop pauses at the event
+  // boundary during a break, but the session itself has not
+  // stopped. The manager lives in a ref and is created once;
+  // the effect only starts/stops it, so toggling the setting
+  // mid-session takes effect without rebuilding anything else.
+  // The manager pulses once immediately on start, so the status
+  // bar shows the first pulse right away.
+  const antiIdleRunning =
+    sessionActive && status !== "paused" && antiIdleEnabled;
+  useEffect(() => {
+    if (!antiIdleRunning) {
+      antiIdleManagerRef.current?.stop();
+      return;
+    }
+    if (!antiIdleManagerRef.current) {
+      antiIdleManagerRef.current = new AntiIdleManager({
+        getDriver: () => getKeyboardDriver(),
+        onPulse: (info) => {
+          setAntiIdlePulseCount(info.count);
+          setAntiIdlePath(info.path);
+        },
+      });
+    }
+    antiIdleManagerRef.current.start();
+    return () => {
+      antiIdleManagerRef.current?.stop();
+    };
+    // Deliberately depends only on the running flag: the manager
+    // resolves the driver fresh on every pulse, so a driver
+    // change mid-session needs no effect rebuild.
+  }, [antiIdleRunning]);
 
   // Mirror stopSession for the typing loop, which intentionally only
   // restarts when `status` changes (adding it as an effect dep would
@@ -2176,6 +2371,26 @@ export default function CodeBonaIDEPage() {
       nextConfig.keepAliveEnabled ?? keepAliveEnabledRef.current;
     setKeepAliveEnabled(sessionKeepAlive);
     keepAliveEnabledRef.current = sessionKeepAlive;
+    // Anti-idle for this session (F15 once a minute while the
+    // session runs), from the session settings modal. Default on.
+    // The pulse state is reset so the status bar starts at 0 for
+    // the new session instead of showing the previous one's count.
+    const sessionAntiIdle =
+      nextConfig.antiIdleEnabled ?? antiIdleEnabledRef.current;
+    setAntiIdleEnabled(sessionAntiIdle);
+    antiIdleEnabledRef.current = sessionAntiIdle;
+    setAntiIdlePulseCount(0);
+    setAntiIdlePath(null);
+    // Human mistakes for this session (occasional slip, then
+    // fix), from the session settings modal. Default on. The
+    // completed-cycle count is reset so the smoke-test handle
+    // starts at 0 for the new session.
+    const sessionHumanErrors =
+      nextConfig.humanErrorsEnabled ?? humanErrorsEnabledRef.current;
+    setHumanErrorsEnabled(sessionHumanErrors);
+    humanErrorsEnabledRef.current = sessionHumanErrors;
+    mistakeCycleRef.current = null;
+    mistakeCyclesCompletedRef.current = 0;
     // Keyboard driver for this session, from the session settings
     // modal. Default "monaco". The typing loop reads it through
     // getKeyboardDriver(), which rebuilds the driver when it changes.
@@ -2366,7 +2581,8 @@ export default function CodeBonaIDEPage() {
     charIndexRef.current = resumeFrom.length;
     typingPlanRef.current = planHumanTyping(
       step.content.slice(resumeFrom.length),
-      typingSpeedRef.current
+      typingSpeedRef.current,
+      { mistakes: humanErrorsEnabledRef.current }
     );
     typingPlanStepIdRef.current = step.id;
     typingEventIndexRef.current = 0;
@@ -2431,6 +2647,10 @@ export default function CodeBonaIDEPage() {
     typingPausedRef.current = false;
     userPausedRef.current = false;
     breakPausedRef.current = false;
+    // If the session ends mid-mistake, the file is rolled back
+    // to the last correct prefix (live tree here, disk in the
+    // save below) — a slip is never the finished result.
+    rollbackOpenMistakeCycle();
     setTypingRunState("idle");
     setAiEditingPath(null);
     setShowPanels(true);
@@ -2547,6 +2767,9 @@ export default function CodeBonaIDEPage() {
           driver,
           {
             speed: typingSpeedRef.current,
+            // Retyping the user's own file is not a coding
+            // session: type it clean, with no deliberate slips.
+            mistakes: false,
             signal: controller.signal,
             isPaused: () => typingPausedRef.current,
             onTypedText: (typedSoFar) => {
@@ -2615,6 +2838,10 @@ export default function CodeBonaIDEPage() {
       // not an interruption, so no resume offer afterwards.
       clearTypingResume();
       setResumeState(null);
+      // If the timer ends mid-mistake, roll the file back to the
+      // last correct prefix before the final save below — a slip
+      // is never the finished result.
+      rollbackOpenMistakeCycle();
       // Final save: the timer reaching zero used to leave the
       // server-side state stale for the same debounce reason.
       void saveWorkspaceNow();
@@ -2624,7 +2851,7 @@ export default function CodeBonaIDEPage() {
     return () => {
       cancelled = true;
     };
-  }, [status, saveWorkspaceNow, openSessionSummary]);
+  }, [status, saveWorkspaceNow, openSessionSummary, rollbackOpenMistakeCycle]);
   useEffect(() => {
     if (status !== "working") {
       // Clear the AI-editing highlight once typing stops; deferred so the
@@ -2911,7 +3138,8 @@ export default function CodeBonaIDEPage() {
           ) {
             typingPlanRef.current = planHumanTyping(
               fullCode,
-              typingSpeedRef.current
+              typingSpeedRef.current,
+              { mistakes: humanErrorsEnabledRef.current }
             );
             typingPlanStepIdRef.current = currentStep.id;
             typingEventIndexRef.current = 0;
@@ -2937,6 +3165,25 @@ export default function CodeBonaIDEPage() {
               typedSoFarRef.current,
               event
             );
+            // Deliberate mistake cycle tracking (see humanTyping.ts):
+            // a tagged event opens the cycle — the file holds wrong
+            // content until it closes, which is why saves roll it
+            // back (see saveWorkspaceNow). The first untagged event
+            // after it closes it (the wrong content is gone by
+            // then — the retype has begun). A missing-closer event
+            // closes its own cycle: the character itself is the
+            // fix. Closing a cycle counts it for the smoke-test
+            // handle and logs one summary line.
+            if (event.mistake) {
+              if (!mistakeCycleRef.current) {
+                mistakeCycleRef.current = event.mistake;
+              }
+              if (event.mistake.kind === "missing-closer") {
+                completeMistakeCycle(currentStep.filePath);
+              }
+            } else if (mistakeCycleRef.current) {
+              completeMistakeCycle(currentStep.filePath);
+            }
             partialCode = typedSoFarRef.current;
             typingEventIndexRef.current += 1;
             delayMs = event.delayMs;
@@ -2948,23 +3195,51 @@ export default function CodeBonaIDEPage() {
               driver.focus();
               setTypingRunState("typing");
             }
+            // First event of a file: do NOT send the keystroke
+            // through the driver. The driver types into the
+            // editor's CURRENT model, and at a file boundary the
+            // editor still shows the previous file — React has
+            // not re-rendered with the new selected file yet — so
+            // the first character would be inserted into the
+            // previous file's model and written back as a manual
+            // edit (observed in the smoke test: every completed
+            // file gained exactly the next file's first character
+            // — README.md ended with ".", the first character of
+            // the next file's ".container {"). The character
+            // still appears: the state update above drives the
+            // sync effect, which applies it to the correct model
+            // with the AI-edit guard set. From the second event
+            // on, the model has switched (the render flushes
+            // before the next tick), so driver keystrokes are
+            // safe again.
             if (event.kind === "char") {
               bridgeRef.current?.sendType(event.char);
-              driver.typeChar(event.char);
+              if (!isFirstEvent) {
+                driver.typeChar(event.char);
+              }
               if (event.char === "\n") setLastKeyboardAction("Enter");
             } else {
-              driver.backspace();
+              if (!isFirstEvent) {
+                driver.backspace();
+              }
               setLastKeyboardAction("Backspace — fix typo");
-              appendTypingActivity(
-                "Backspace — fixed a typo",
-                currentStep.filePath
-              );
+              // Mistake-cycle backspaces are not logged one by
+              // one — the cycle completion logs a single summary
+              // line instead (see completeMistakeCycle).
+              if (!event.mistake) {
+                appendTypingActivity(
+                  "Backspace — fixed a typo",
+                  currentStep.filePath
+                );
+              }
             }
             const cursorLines = partialCode.split("\n");
-            driver.moveCursor(
-              cursorLines.length,
-              (cursorLines[cursorLines.length - 1]?.length ?? 0) + 1
-            );
+            if (!isFirstEvent) {
+              driver.moveCursor(
+                cursorLines.length,
+                (cursorLines[cursorLines.length - 1]?.length ?? 0) + 1
+              );
+            }
           }
         }
 
@@ -2985,6 +3260,12 @@ export default function CodeBonaIDEPage() {
         persistTypingResumeThrottledRef.current();
 
         if (isDone) {
+          // A cycle still open here (only possible if the plan
+          // ended on tagged backspaces) is finished with the
+          // file: the correction already landed, so count it.
+          if (mistakeCycleRef.current) {
+            completeMistakeCycle(currentStep.filePath);
+          }
           // Finished typing this file — Ctrl+S, like a user would.
           if (humanModeRef.current) {
             getKeyboardDriver().save();
@@ -3146,7 +3427,7 @@ export default function CodeBonaIDEPage() {
       cancelled = true;
       if (timeoutId) clearTimeout(timeoutId);
     };
-  }, [status, saveWorkspaceNow, flushSaveSoon, recordCompletedTask, appendTypingActivity]);
+  }, [status, saveWorkspaceNow, flushSaveSoon, recordCompletedTask, appendTypingActivity, completeMistakeCycle]);
 
   const activeFile = useMemo(
     () => findFileByPath(files, selectedPath),
@@ -4025,10 +4306,25 @@ export default function CodeBonaIDEPage() {
         lastSavedAt={lastSavedAt}
         vscodeBridgeStatus={bridgeConnected ? "connected" : "off"}
         typingDisplay={typingDisplay}
+        antiIdle={
+          sessionActive
+            ? {
+                active: antiIdleRunning,
+                enabled: antiIdleEnabled,
+                pulseCount: antiIdlePulseCount,
+                path: antiIdlePath,
+              }
+            : undefined
+        }
         onClickLanguage={() => showSidebarView("settings")}
         onClickLineColumn={goToLinePrompt}
         onClickBridge={handleToggleBridge}
         onClickSaveStatus={() => flushSaveSoon()}
+        onClickAntiIdle={() => {
+          const next = !antiIdleEnabled;
+          setAntiIdleEnabled(next);
+          antiIdleEnabledRef.current = next;
+        }}
       />
 
       {/* Productivity overlays — normal workspace only, never in
@@ -4070,7 +4366,7 @@ export default function CodeBonaIDEPage() {
         // from localStorage on load); the hook's config only learns
         // it once a session starts, so merge it here — otherwise a
         // reload would always show Long in the modal.
-        initialConfig={{ ...config, codingLength, codeOnlyMode, keepAliveEnabled, keyboardDriver }}
+        initialConfig={{ ...config, codingLength, codeOnlyMode, keepAliveEnabled, antiIdleEnabled, humanErrorsEnabled, keyboardDriver }}
         isRunning={status === "working" || status === "break" || status === "paused"}
         onClose={() => setIsConfigOpen(false)}
         onStart={handleStartSession}

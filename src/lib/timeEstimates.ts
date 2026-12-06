@@ -35,7 +35,11 @@
 //   honest instead of promising 34 s for a ~45 s job.
 //
 // Estimates are estimates: pauses, work/rest breaks, a reload, or
-// an unlucky typo run all make the real time longer. Nothing in
+// an unlucky typo run all make the real time longer. Deliberate
+// human mistakes (a slipped identifier, fixed a beat later — see
+// humanTyping.ts) are also excluded: each cycle adds only a few
+// seconds, roughly one cycle every few dozen lines, so under ~1%
+// on a long file and inside the calibration margin above. Nothing in
 // this module ever presents an estimate as a measured time —
 // callers label estimates "est." and measured times "took".
 
