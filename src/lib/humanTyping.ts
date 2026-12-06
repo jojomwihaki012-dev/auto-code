@@ -31,6 +31,10 @@
  */
 
 import type { TypingSpeed } from "@/types/agent";
+import {
+  EFFECTIVE_CHARS_PER_SECOND,
+  PER_FILE_OVERHEAD_SECONDS,
+} from "@/lib/timeEstimates";
 
 export type HumanTypingSpeed = TypingSpeed;
 
@@ -284,10 +288,14 @@ export async function runHumanTyping(
   return typed;
 }
 
-/** Rough wall-clock estimate for a typing run, in milliseconds. */
+/** Rough wall-clock estimate for a typing run, in milliseconds.
+ *  Uses the calibrated effective rate from timeEstimates (plus the
+ *  per-file overhead), so it agrees with the library estimates. */
 export function estimateHumanTypingMs(text: string, speed: TypingSpeed): number {
-  const preset = HUMAN_TYPING_PRESETS[speed];
-  // Average key is a little slower than the base delay once pauses
-  // and typo corrections are included.
-  return Math.round(text.length * baseDelayMsForWpm(preset.wpm) * 1.15);
+  if (text.length === 0) return 0;
+  return Math.round(
+    (text.length / EFFECTIVE_CHARS_PER_SECOND[speed] +
+      PER_FILE_OVERHEAD_SECONDS) *
+      1000
+  );
 }

@@ -1,9 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { X, Sparkles, Clock, Coffee, AlertCircle, RefreshCw } from "lucide-react";
-import { AgentMode, CodingLength, KeyboardDriverId, SessionConfig } from "@/types/agent";
+import { AgentMode, CodingLength, KeyboardDriverId, SessionConfig, TypingSpeed } from "@/types/agent";
 import { KEYBOARD_DRIVERS } from "@/lib/keyboardAutomation";
+import { isTauriApp } from "@/lib/tauriBridge";
+import { findRecipeForTask, getRecipeEstimate } from "@/lib/libraryAgent";
+import { formatEstimateDuration } from "@/lib/timeEstimates";
 import {
   MIN_SESSION_MINUTES,
   MAX_SESSION_MINUTES,
@@ -18,6 +21,10 @@ interface SessionConfigModalProps {
   isRunning: boolean;
   onClose: () => void;
   onStart: (config: SessionConfig) => void;
+  /** Current Human Mode speed — the estimate updates with it. */
+  typingSpeed: TypingSpeed;
+  /** Human Mode off means files apply instantly. */
+  humanMode: boolean;
 }
 
 const PRESET_DURATIONS = [
@@ -60,6 +67,8 @@ export function SessionConfigModal({
   isRunning,
   onClose,
   onStart,
+  typingSpeed,
+  humanMode,
 }: SessionConfigModalProps) {
   const [task, setTask] = useState(initialConfig.task);
   const [codingLength, setCodingLength] = useState<CodingLength>(
@@ -81,7 +90,11 @@ export function SessionConfigModal({
   // default (most reliable in this app); Synthetic dispatches real
   // DOM key events to the editor element (isTrusted: false — they
   // cannot leave the page). HID is shown disabled: a web page
-  // cannot create a trusted OS-level HID device.
+  // cannot create a trusted OS-level HID device. The "tauri"
+  // driver (OS-level typing via the desktop shell) is only offered
+  // inside the desktop app; in the browser it is hidden and the
+  // note below explains why.
+  const inTauri = isTauriApp();
   const [keyboardDriver, setKeyboardDriver] = useState<KeyboardDriverId>(
     initialConfig.keyboardDriver ?? "monaco"
   );
@@ -95,6 +108,23 @@ export function SessionConfigModal({
     initialConfig.restIntervalMinutes
   );
   const [selectedProjectTitle, setSelectedProjectTitle] = useState<string>("");
+
+  // Time estimate for the task as currently written, at the chosen
+  // length and the current Human Mode speed. Resolves as the user
+  // types or picks another task; null for free-text / Live tasks,
+  // which have no library recipe and therefore no per-file
+  // estimate (they are estimated live while typing instead).
+  const estimate = useMemo(() => {
+    const recipe = findRecipeForTask(task);
+    if (!recipe) return null;
+    return getRecipeEstimate(recipe.id, codingLength, typingSpeed, humanMode);
+  }, [task, codingLength, typingSpeed, humanMode]);
+  const speedLabel =
+    typingSpeed === "slow"
+      ? "Slow"
+      : typingSpeed === "normal"
+        ? "Natural"
+        : "Fast";
 
   const selectNewAutoTask = () => {
     // pickNextLibraryTask() with no args falls back to the legacy
@@ -260,6 +290,68 @@ export function SessionConfigModal({
             </p>
           </div>
 
+          {/* Estimated time — plan before starting: the total for
+              this task at the chosen length and current speed, with
+              a per-file breakdown. Same calibrated rates as the
+              Task Library and the live ETA, so the numbers agree.
+              Estimates assume Human Mode on; with it off files
+              apply instantly. Actual time varies with pauses,
+              breaks and typos — this is a plan, not a promise. */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-3">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+              <Clock className="h-3.5 w-3.5 text-cyan-400" />
+              Estimated time
+              <span className="ml-auto font-mono text-sm font-semibold text-cyan-300">
+                {estimate === null
+                  ? "—"
+                  : humanMode
+                    ? `~${formatEstimateDuration(estimate.totalSeconds)}`
+                    : "Instant"}
+              </span>
+            </div>
+            {estimate === null ? (
+              <p className="mt-1.5 text-[11px] leading-snug text-zinc-500">
+                No library recipe matches this task, so there is no
+                estimate to show — custom and Live tasks are estimated
+                live while typing instead.
+              </p>
+            ) : (
+              <>
+                <ul className="mt-2 space-y-1">
+                  {estimate.files.map((file) => (
+                    <li
+                      key={file.filePath}
+                      className="flex items-baseline justify-between gap-2 text-[11px] text-zinc-400"
+                    >
+                      <span className="font-mono truncate" title={file.filePath}>
+                        {file.filePath}
+                      </span>
+                      <span className="shrink-0 text-zinc-500">
+                        {`${file.lines} lines · ${file.chars.toLocaleString()} chars · `}
+                        {humanMode
+                          ? `~${formatEstimateDuration(file.seconds)} est.`
+                          : "Instant"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[11px] leading-snug text-zinc-500">
+                  {humanMode
+                    ? `At ${speedLabel} with Human Mode on. Pauses, breaks and typos make the real time longer.`
+                    : "Human Mode is off — files apply instantly, so there is nothing to wait for."}
+                </p>
+                {humanMode && estimate.totalSeconds > totalMinutes * 60 && (
+                  <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-snug text-amber-300">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-px" />
+                    This is longer than your {formatHoursMinutes(totalMinutes)}{" "}
+                    session — the session will stop before the file
+                    finishes. Raise the duration above, or pick Short.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
           {/* Code-only screen — while a session is coding, only code
               is on screen: no panels, headers, labels, terminal or
               status bar. On by default. Esc exits back to the normal
@@ -344,7 +436,9 @@ export function SessionConfigModal({
               Keyboard driver
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Keyboard driver">
-              {KEYBOARD_DRIVERS.map((option) => (
+              {KEYBOARD_DRIVERS.filter(
+                (option) => option.id !== "tauri" || inTauri
+              ).map((option) => (
                 <button
                   key={option.id}
                   type="button"
@@ -372,13 +466,14 @@ export function SessionConfigModal({
             </div>
             <div className="mt-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 opacity-60">
               <span className="block text-sm font-medium text-zinc-300">
-                HID — unavailable in web
+                {inTauri
+                  ? "Desktop typing — focus the target app first"
+                  : "HID — unavailable in web"}
               </span>
               <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
-                A browser page cannot create a trusted OS-level HID
-                device. Real HID typing needs the desktop app with its
-                native helper (Linux uinput, Windows SendInput, macOS
-                CGEvent) — see the guide.
+                {inTauri
+                  ? "The Desktop (Tauri) driver types OS-level into whatever window is focused — still synthetic, not a trusted HID device. Focus the app you want typed into before starting, and on macOS grant Accessibility permission. A browser page cannot create a trusted OS-level HID device."
+                  : "A browser page cannot create a trusted OS-level HID device. Real OS-level typing needs the desktop app (Tauri shell + enigo) — pick the Desktop (Tauri) driver there. See the guide."}
               </span>
             </div>
           </div>

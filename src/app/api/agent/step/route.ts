@@ -3,8 +3,9 @@ import { GoogleGenAI } from "@google/genai";
 import fs from "fs/promises";
 import path from "path";
 import { getSessionUser, checkUserAccess } from "@/lib/db";
+import { workspaceRoot } from "@/lib/paths";
 
-const WORKSPACE_ROOT = path.join(process.cwd(), ".codebona-workspace", "default");
+const WORKSPACE_ROOT = path.join(workspaceRoot(), "default");
 
 interface StepRequestBody {
   projectDescription: string;
