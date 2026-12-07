@@ -27,6 +27,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -131,10 +132,9 @@ pub struct SpawnedServer {
 ///
 /// This only forks the server — it does NOT wait for it to
 /// answer; call `wait_for_server` separately. The split matters:
-/// this function MUST run on the main thread. The child is
-/// started with PR_SET_PDEATHSIG (see below), and on Linux that
-/// signal is delivered when the thread that forked the child
-/// exits. Spawning from a short-lived worker thread kills the
+/// this function MUST run on the main thread. On Linux the child
+/// is started with PR_SET_PDEATHSIG (see below), and that signal
+/// is delivered when the thread that forked the child exits. Spawning from a short-lived worker thread kills the
 /// server the moment that thread returns — which is exactly what
 /// happened the first time this was wired up. The main thread
 /// lives for the whole life of the app, so the server only gets
@@ -224,6 +224,16 @@ pub fn spawn_server(data_dir: &PathBuf, resource_dir: &PathBuf) -> Result<Spawne
     // PR_SET_PDEATHSIG makes the kernel send SIGTERM to the child
     // when the parent dies; the getppid check closes the tiny
     // fork/exec race (parent dying before the prctl lands).
+    //
+    // Linux only: prctl(2) and PR_SET_PDEATHSIG do not exist on
+    // macOS or Windows, so this block is gated to Linux — without
+    // the gate the crate does not compile on those targets (this
+    // was the v0.1.1 macOS/Windows CI failure). On macOS/Windows
+    // the server is still stopped by the normal quit path
+    // (stop_sidecar on window close / tray Quit / ExitRequested);
+    // only the SIGKILL backstop is missing, so a force-killed app
+    // could leave the server running until it is killed.
+    #[cfg(target_os = "linux")]
     unsafe {
         cmd.pre_exec(|| {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);

@@ -61,7 +61,14 @@ export type KeyboardKey =
   | "ArrowUp"
   | "ArrowDown"
   | "Escape"
-  | "Space";
+  | "Space"
+  /** F15 — the anti-idle pulse key (see antiIdle.ts). Normally
+   *  unbound: it types no character and moves no caret. The
+   *  Monaco driver dispatches it as DOM events on the editor's
+   *  input area (like save() does for Ctrl+S); the synthetic
+   *  driver dispatches it to its target; the Tauri driver sends
+   *  it OS-level via enigo. */
+  | "F15";
 
 export type KeyboardAction =
   | { kind: "type"; text: string }
@@ -268,6 +275,21 @@ export class MonacoKeyboardDriver implements KeyboardDriver {
         this.backspace();
       } else if (key === "Delete") {
         this.editor?.trigger?.("keyboard", "deleteRight", {});
+      } else if (key === "F15") {
+        // Anti-idle pulse (see antiIdle.ts): Monaco has no F15
+        // command, so dispatch real DOM keydown/keyup events on
+        // the editor's input area — the same target save() uses
+        // for Ctrl+S. F15 produces no character and Monaco
+        // inserts nothing from it; the events are only
+        // observable by DOM listeners in the page, which is
+        // exactly what the browser anti-idle path can offer.
+        // They do NOT reset OS idle timers (isTrusted: false).
+        const target = this.editor
+          ?.getDomNode?.()
+          ?.querySelector("textarea.inputarea") as HTMLElement | null;
+        if (target) {
+          pressKeyOnTarget(target, keySpecForNamedKey("F15"));
+        }
       }
       // Arrow keys / Escape / Space need no Monaco trigger here —
       // the caret is moved explicitly with moveCursor().
@@ -432,6 +454,11 @@ export function keySpecForNamedKey(key: KeyboardKey): KeySpec {
       return { key: "ArrowDown", code: "ArrowDown", keyCode: 40, shiftKey: false, producesChar: false };
     case "Escape":
       return { key: "Escape", code: "Escape", keyCode: 27, shiftKey: false, producesChar: false };
+    case "F15":
+      // Anti-idle pulse key: keyCode 126 (the standard DOM value
+      // for F15), produces no character, so only keydown + keyup
+      // are dispatched — nothing is ever inserted.
+      return { key: "F15", code: "F15", keyCode: 126, shiftKey: false, producesChar: false };
     case "Space":
       return { key: " ", code: "Space", keyCode: 32, shiftKey: false, producesChar: true };
   }
@@ -744,6 +771,12 @@ export interface ExecuteKeyboardScriptOptions {
   onStep?: (step: KeyboardStep) => void;
   /** Called with the full typed text after each human-typing event. */
   onTypedText?: (typedSoFar: string, event: HumanTypingEvent) => void;
+  /**
+   * Deliberate human mistakes in the typing plan (default true).
+   * The upload-retype path passes false: it retypes the user's
+   * own file and is not a coding session.
+   */
+  mistakes?: boolean;
   signal?: AbortSignal;
   isPaused?: () => boolean;
   sleep?: (ms: number) => Promise<void>;
@@ -793,7 +826,9 @@ export async function executeKeyboardScript(
     if (options.signal?.aborted) break;
 
     if (action.kind === "type") {
-      const events = planHumanTyping(action.text, options.speed);
+      const events = planHumanTyping(action.text, options.speed, {
+        mistakes: options.mistakes,
+      });
       for (const event of events) {
         if (options.signal?.aborted) break;
         while (options.isPaused?.()) {

@@ -59,6 +59,27 @@ export interface SessionConfig {
       stops the heartbeat and the wake lock; the auto-save and
       the resume state are still written, so nothing is lost. */
   keepAliveEnabled?: boolean;
+  /** Anti-idle keyboard signal while a session runs (default
+      true): once a minute the app presses F15 — a normally
+      unbound key that types no character — so the keyboard does
+      not register as idle during long coding runs. In the
+      desktop app that is a real OS-level key event (enigo) and
+      can reset an OS idle timer; in the browser it is synthetic
+      DOM events only (isTrusted: false) and cannot. Runs only
+      while the session is active and not paused by the user;
+      breaks inside a session still signal. See antiIdle.ts. */
+  antiIdleEnabled?: boolean;
+  /** Deliberate human mistakes while typing (default true):
+      occasionally the typist makes a realistic slip — a
+      transposed or mistyped identifier, a duplicated word, a
+      late closing bracket/semicolon — and then fixes it with
+      real Backspace / retype events, the way a person does.
+      The final file is always exactly the intended content;
+      a mistake is never left in a saved file. See humanTyping.ts
+      for the kinds, the frequency (about once every few dozen
+      lines) and the save rollback that keeps a mid-mistake file
+      off disk. Turning it off types clean. */
+  humanErrorsEnabled?: boolean;
   /** How keystrokes reach the editor (default "monaco").
       See KeyboardDriverId: "synthetic" dispatches real DOM
       keyboard events (isTrusted: false); "memory" is in-memory
